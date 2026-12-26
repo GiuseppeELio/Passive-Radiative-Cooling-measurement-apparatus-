@@ -2,7 +2,6 @@
 
 ![Exploded view of FRESCO 2.0](docs/images/exploded-view.gif)
 
-
 https://github.com/user-attachments/assets/743539ba-2ded-48ba-962b-ba3c7a328734
 
 Arduino-based station that compares two passive radiative cooling materials. For each one, a free sample shows
@@ -28,7 +27,7 @@ measuring principle is the same; the construction is simpler:
 | Made for | Research laboratories | Everyone |
 | Electronics | Arduino MEGA with two custom circuit boards | Arduino Uno with ready-made modules |
 | Samples | Up to 4 free + 4 heated | 2 free + 2 heated |
-| Temperature sensors | Analog NTC, to be characterized | Digital DS18B20 |
+| Temperature sensors | Analog NTC, to be characterized | Digital DS18B20, set up from the dashboard |
 | Data link | Wi-Fi, web app, InfluxDB and Grafana | 433 MHz radio and a page in the browser |
 | Data storage | SD card and database | CSV export; the page must stay open |
 | Enclosure | 3D printed | Standard plastic box |
@@ -42,9 +41,10 @@ Choose the FRESCO-board if you need more samples or unattended logging for many 
 | `index.html` | Web dashboard: live values, charts, PID control, CSV export |
 | `index_weather.html` | Test version of the dashboard with a weather station as ambient reference |
 | `docs/ASSEMBLY.md` | Step-by-step assembly guide with photos (draft) |
+| `docs/BOM.xlsx` | Bill of materials (draft: some prices still to be added) |
 | `codes/Arduino_reader_and_transmitter/` | FRESCO-Core firmware: sensors, PID, LCD, radio/USB telemetry |
 | `codes/ESP32_receiver/` | Gateway firmware: bridge between USB and radio |
-| `codes/arduino_sensor_reader/` | Basic USB-only version of the reader (no radio) |
+| `codes/arduino_sensor_reader/` | Basic USB-only reader for bench tests (no radio, fixed 40 °C setpoint) |
 
 ## Hardware
 
@@ -71,10 +71,11 @@ SmartRC-CC1101-Driver-Lib (`ELECHOUSE_CC1101_SRC_DRV.h`). With a DHT22, also Ada
 
 To build the hardware, follow the [assembly guide](docs/ASSEMBLY.md). With the unit already built:
 
-1. In the FRESCO-Core sketch, replace the four DS18B20 addresses with those of your sensors.
-2. Upload `Arduino_reader_and_transmitter` to the Arduino and `ESP32_receiver` to the ESP32.
-3. Connect the ESP32 to the computer by USB.
-4. Open `index.html` in Chrome or Edge, press **Connect Gateway** and pick the serial port.
+1. Upload `Arduino_reader_and_transmitter` to the Arduino and `ESP32_receiver` to the ESP32.
+2. Connect the ESP32 to the computer by USB.
+3. Open `index.html` in Chrome or Edge, press **Connect Gateway** and pick the serial port.
+4. Press **Sensor setup**, warm each temperature sensor with your fingers and choose its role (T1, T2, T3, T4 or
+   ambient). The unit remembers the roles.
 
 ## Protocol (115200 baud)
 
@@ -93,8 +94,15 @@ CTRL,TAMB,SETPOINT,MODE
 A faulty sensor is reported as `-127.00` (temperatures and power) or `-1.0` (lux). The dashboard shows
 it as `--` and leaves the CSV cell empty.
 
+During the sensor setup, one line per DS18B20 found (role `T1`, `T2`, `T3`, `T4`, `TA` for ambient, or `-`):
+
+```
+SENS,NUMBER,TOTAL,ADDRESS,ROLE,TEMPERATURE
+```
+
 Commands: `ON`, `OFF` (PID), `AUTO` (setpoint = ambient temperature), `SET 25.5` (manual setpoint, -20 to 60 °C),
-`RADIO` (toggle radio/USB output).
+`RADIO` (toggle radio/USB output), `SCAN` and `SCAN OFF` (sensor setup, PID off), `MAP T1 <address>` or `MAP T1 NONE`
+(sensor role, only during the setup).
 
 At power-up the setpoint is in auto mode and the PID is off. A heater is switched off whenever its temperature
 or the setpoint is not valid.
@@ -120,3 +128,8 @@ sensor, logs everything in the CSV and can use either source as setpoint.
 - When the data are too old, the unit goes back to the local sensor.
 - Keep the page open: if it closes, the unit holds the last setpoint.
 - A station far away, or at a different altitude, is not a valid reference for your site.
+
+## Contributing
+
+Ideas and improvements are welcome. The most useful one now is a **radio connection that needs no soldering** and is
+safe for the 5 V signals of the Arduino Uno, for example a ready-made 433 MHz module with a Grove connector.

@@ -1,35 +1,35 @@
 /*
-  FRESCO Gateway (ESP32): ponte fra la webapp (USB, 115200 baud) e FRESCO-Core (radio CC1101)
+  FRESCO Gateway (ESP32): bridge between the dashboard (USB, 115200 baud) and FRESCO-Core (CC1101 radio)
 
-  USB -> radio: comandi ON, OFF, AUTO, SET, RADIO
-  Radio -> USB: righe di telemetria e messaggi "INFO: ..."
+  USB -> radio: commands ON, OFF, AUTO, SET, RADIO, SCAN, MAP
+  Radio -> USB: telemetry, control and sensor lines, and "INFO: ..." messages
 */
 #include <ELECHOUSE_CC1101_SRC_DRV.h>
 
-const byte RADIO_MAX_PAYLOAD = 61;   // FIFO 64 byte = lunghezza + payload + 2 di stato
-const byte RADIO_DURATA_TX = 15;     // ms: un pacchetto di 61 byte a 100 kbaud dura circa 6 ms
-const byte RADIO_DURATA_RX = 10;     // ms
+const byte RADIO_MAX_PAYLOAD = 61;   // 64-byte FIFO = length + payload + 2 status bytes
+const byte RADIO_TX_TIME = 15;     // ms: a 61-byte packet at 100 kbaud takes about 6 ms
+const byte RADIO_RX_TIME = 10;     // ms
 
-// FRESCO-Core risponde circa 200 ms dopo un comando: non inviarne un altro prima,
-// altrimenti i due pacchetti si sovrappongono. Nel frattempo il comando resta in coda.
-const unsigned long PAUSA_FRA_COMANDI = 300;
-const unsigned long SERIAL_FINE_RIGA = 200;    // comando valido anche senza "\n"
-const unsigned long RIPROVA_RADIO = 5000;      // se il modulo CC1101 non risponde
+// FRESCO-Core answers about 200 ms after a command: do not send another one before,
+// or the two packets overlap. Meanwhile the command waits in the queue.
+const unsigned long COMMAND_PAUSE = 300;
+const unsigned long SERIAL_LINE_TIMEOUT = 200;    // a command is valid even without "\n"
+const unsigned long RADIO_RETRY = 5000;      // if the CC1101 module does not answer
 
-bool radioPresente = false;
-unsigned long ultimoTentativo = 0;
-unsigned long ultimoInvio = 0;
+bool radioPresent = false;
+unsigned long lastAttempt = 0;
+unsigned long lastCommand = 0;
 
 void setup() {
   Serial.begin(115200);
-  inizializzaRadio();
-  if (radioPresente) Serial.println(F("INFO: Gateway pronto in modalita' Transricezione."));
+  initRadio();
+  if (radioPresent) Serial.println(F("INFO: Gateway ready"));
 }
 
 void loop() {
-  if (!radioPresente && millis() - ultimoTentativo >= RIPROVA_RADIO) inizializzaRadio();
+  if (!radioPresent && millis() - lastAttempt >= RADIO_RETRY) initRadio();
 
-  checkRadio();    // prima la ricezione, per non trasmettere sopra un pacchetto gia' arrivato
+  checkRadio();    // reception first, not to transmit over a packet already arrived
   checkSerial();
 }
 
@@ -37,48 +37,48 @@ void loop() {
 // RADIO
 // =====================================================================
 
-void inizializzaRadio() {
+void initRadio() {
   ELECHOUSE_cc1101.setSpiPin(18, 19, 23, 5);
   ELECHOUSE_cc1101.Init();
-  radioPresente = ELECHOUSE_cc1101.getCC1101();
-  ultimoTentativo = millis();
+  radioPresent = ELECHOUSE_cc1101.getCC1101();
+  lastAttempt = millis();
 
-  if (!radioPresente) {
-    Serial.println(F("INFO: ESP32-Gateway CC1101 Connection Error"));
+  if (!radioPresent) {
+    Serial.println(F("INFO: ESP32-Gateway CC1101 connection error"));
     return;
   }
-  Serial.println(F("INFO: ESP32-Gateway CC1101 Connection OK"));
+  Serial.println(F("INFO: ESP32-Gateway CC1101 connection OK"));
 
-  // Questi parametri devono coincidere con quelli di FRESCO-Core
+  // These parameters must match those of FRESCO-Core
   ELECHOUSE_cc1101.setCCMode(1);
   ELECHOUSE_cc1101.setModulation(0);
   ELECHOUSE_cc1101.setMHZ(433.92);
   ELECHOUSE_cc1101.setSyncMode(2);
   ELECHOUSE_cc1101.setCrc(1);
-  // Il modulo scarta da solo i pacchetti piu' lunghi del buffer
+  // The module drops by itself the packets longer than the buffer
   ELECHOUSE_cc1101.setPacketLength(RADIO_MAX_PAYLOAD);
-  riavviaRicezione();
+  restartReception();
 }
 
-void riavviaRicezione() {
-  ELECHOUSE_cc1101.setSidle();   // lo svuotamento della FIFO e' valido solo in IDLE
+void restartReception() {
+  ELECHOUSE_cc1101.setSidle();   // the FIFO can be flushed only in IDLE
   ELECHOUSE_cc1101.SpiStrobe(CC1101_SFRX);
   ELECHOUSE_cc1101.SetRx();
 }
 
 void checkRadio() {
-  if (!radioPresente || !ELECHOUSE_cc1101.CheckRxFifo(RADIO_DURATA_RX)) return;
+  if (!radioPresent || !ELECHOUSE_cc1101.CheckRxFifo(RADIO_RX_TIME)) return;
 
   char buf[RADIO_MAX_PAYLOAD + 1];
   byte n = 0;
 
   if (ELECHOUSE_cc1101.CheckCRC()) {
-    // La lunghezza arriva via radio: va verificata prima di scrivere nel buffer
+    // The length comes from the radio: check it before writing to the buffer
     n = ELECHOUSE_cc1101.SpiReadReg(CC1101_RXFIFO);
     if (n > RADIO_MAX_PAYLOAD) n = 0;
     if (n > 0) ELECHOUSE_cc1101.SpiReadBurstReg(CC1101_RXFIFO, (byte*)buf, n);
   }
-  riavviaRicezione();   // di nuovo in ascolto prima di scrivere sulla seriale
+  restartReception();   // listen again before writing to the serial port
 
   if (n > 0) {
     buf[n] = '\0';
@@ -87,48 +87,48 @@ void checkRadio() {
 }
 
 // =====================================================================
-// COMANDI DALLA WEBAPP
+// COMMANDS FROM THE DASHBOARD
 // =====================================================================
 
-void inviaComando(char* cmd) {
-  // Elimina spazi e "\r" all'inizio e alla fine
+void sendCommand(char* cmd) {
+  // Removes spaces and "\r" at both ends
   while (isspace((unsigned char)*cmd)) cmd++;
   size_t n = strlen(cmd);
   while (n > 0 && isspace((unsigned char)cmd[n - 1])) cmd[--n] = '\0';
   if (n == 0) return;
 
-  if (!radioPresente) {
-    Serial.println(F("INFO: Comando non inviato, CC1101 Connection Error"));
+  if (!radioPresent) {
+    Serial.println(F("INFO: Command not sent, CC1101 connection error"));
     return;
   }
-  ELECHOUSE_cc1101.SendData((byte*)cmd, n, RADIO_DURATA_TX);
-  riavviaRicezione();
-  ultimoInvio = millis();
+  ELECHOUSE_cc1101.SendData((byte*)cmd, n, RADIO_TX_TIME);
+  restartReception();
+  lastCommand = millis();
 }
 
 void checkSerial() {
   static char buf[RADIO_MAX_PAYLOAD + 1];
   static size_t n = 0;
-  static bool troppoLungo = false;
-  static unsigned long ultimoCarattere = 0;
+  static bool tooLong = false;
+  static unsigned long lastChar = 0;
 
-  // I comandi ravvicinati attendono nel buffer della seriale
-  if (millis() - ultimoInvio < PAUSA_FRA_COMANDI) return;
+  // Commands close together wait in the serial buffer
+  if (millis() - lastCommand < COMMAND_PAUSE) return;
 
-  bool completo = false;
-  while (!completo && Serial.available() > 0) {
+  bool complete = false;
+  while (!complete && Serial.available() > 0) {
     char c = Serial.read();
-    ultimoCarattere = millis();
-    if (c == '\n') completo = true;
+    lastChar = millis();
+    if (c == '\n') complete = true;
     else if (n < sizeof(buf) - 1) buf[n++] = c;
-    else troppoLungo = true;
+    else tooLong = true;
   }
-  if (n > 0 && millis() - ultimoCarattere >= SERIAL_FINE_RIGA) completo = true;
+  if (n > 0 && millis() - lastChar >= SERIAL_LINE_TIMEOUT) complete = true;
 
-  if (completo) {
+  if (complete) {
     buf[n] = '\0';
-    if (!troppoLungo) inviaComando(buf);
+    if (!tooLong) sendCommand(buf);
     n = 0;
-    troppoLungo = false;
+    tooLong = false;
   }
 }

@@ -40,6 +40,8 @@ The setpoint of the heated twins can be set in two ways:
 
 ## Parts
 
+The complete list, with columns for prices and links, is in [BOM.xlsx](BOM.xlsx).
+
 ### FRESCO-Core
 
 | Qty | Part | Notes |
@@ -60,14 +62,16 @@ The setpoint of the heated twins can be set in two ways:
 | 2 | Heating resistor, 100 Ohm, 10 W, aluminium case | CGS THS10 100R |
 | 1 | Plastic box with lid, IP55 | TODO: size and model |
 | 1 | 12 V 1 A supply, barrel plug | See [Power budget](#power-budget) |
-| 4 | PRC samples: two of material 1, two of material 2 | Same size within each pair. TODO: size |
+| 4 | PRC samples: two of material 1, two of material 2 | Same size within each pair, for example 6 x 6 cm and no larger than 8 x 8 cm |
+| 1 | Expanded polystyrene (EPS) block, about 20 cm high | Sample holder |
+| | Aluminium tape, white reflective film, Kapton tape, thermally conductive double-sided tape | To mount the samples |
 | | Grove cables, wire, screws, heat-shrink tubing, hot glue | |
 
 ### Gateway
 
 | Qty | Part | Notes |
 | --- | --- | --- |
-| 1 | ESP32 development board | TODO: exact model |
+| 1 | ESP32 development board | ESP32-WROOM-32D |
 | 1 | CC1101 module, 433 MHz, with antenna | Same type as above |
 | 1 | USB data cable | |
 
@@ -152,31 +156,48 @@ TODO: draw the full schematic and confirm the IN+ / IN- side of each INA3221 cha
    already on each sensor board, so you do not need to add one.
 3. Connect the board with the BH1750 and the MLX90614 to a Grove **I2C** port.
 4. Connect heater 1 to the output of MOSFET module 1 and heater 2 to the output of module 2.
-5. Attach the sensors to the back of the samples:
+5. Leave the sensors loose for now. Give each one its role in [Step 11](#step-11---give-each-sensor-its-role), then
+   come back here to mount them.
+6. Attach the sensors to the back of the samples:
 
-   | Sensor | Sample | Heater | Cable colour |
+   | Sensor | Sample | Heater | Cable colour in the prototype |
    | --- | --- | --- | --- |
    | T1 | Material 1, free | None | Green |
    | T3 | Material 1, heated twin | Heater 1 | Yellow |
    | T2 | Material 2, free | None | Blue |
    | T4 | Material 2, heated twin | Heater 2 | Orange |
 
-6. Fix heater 1 to the sample with T3 and heater 2 to the sample with T4. If the two are swapped, each loop
+7. Fix heater 1 to the sample with T3 and heater 2 to the sample with T4. If the two are swapped, each loop
    reads the wrong sample and neither temperature is under control.
-7. Mount the two samples of each pair in the same way: same insulation, same view of the sky.
-8. Add the ambient sensor inside a **professional radiation shield** (Stevenson screen), in moving air, away from
-   the samples and the box. The shield matters: in our
+8. Mount the two samples of each pair in the same way: same insulation, same view of the sky. See
+   [Sample holder](#sample-holder).
+9. Add the ambient sensor inside a **professional radiation shield** (Stevenson screen), in moving air, away from
+   the samples and the box, at least 1.25 m above the ground. The shield matters: in our
    [outdoor tests](https://doi.org/10.1021/acsaom.4c00099), a low-cost shield read up to 5 °C too high in the sun
    and about 1.5 °C too high in the shade. An error of this size can make a material that does not cool in
    daytime look as if it does.
-   - **Fifth DS18B20 (default):** wire it in parallel with the others on port **D3**. The firmware finds it at
-     power-up; you do not need its address. Use one without a pull-up resistor, or remove the resistor from
+   - **Fifth DS18B20 (default):** wire it in parallel with the others on port **D3**. Use one without a pull-up resistor, or remove the resistor from
      its board: five 4.7 kOhm resistors in parallel draw more current than a DS18B20 is specified to sink.
-   - **DHT22:** connect it to port **D7** and set `TAMB_CON_DHT22` to `1` at the top of the sketch.
+   - **DHT22:** connect it to port **D7** and set `AMBIENT_IS_DHT22` to `1` at the top of the sketch.
 
 TODO: photos of the samples, the sensors and the heaters.
 
 **Check:** pull each cable gently; nothing should move inside the box.
+
+### Sample holder
+
+This holder follows the one used in [Werlé et al. (2025)](https://doi.org/10.1016/j.xcrp.2025.102688):
+
+1. Take an EPS block about 20 cm high. It insulates the samples from the ground.
+2. Cover its sides with aluminium tape and its top with a white, highly reflective film.
+3. Make a lid from a 0.5 cm EPS sheet and cut one slot per sample, the same size as the sample. Leave a small gap
+   underneath for the sensor and the heater.
+4. Apply each material to an identical, thin aluminium plate, so that all samples have the same thermal mass.
+5. Fix the sensor to the back of the plate with a little thermal paste and Kapton tape.
+6. On the heated samples, fix the heater with thermally conductive double-sided tape.
+7. Leave the samples open to the air. A closed box warms up and gives wrong results.
+
+The heater gives about 1.4 W at most. For a cooling power of 170 W/m2 this is enough for samples of about 8 x 8 cm.
 
 ## Step 6 - Mount the LCD in the lid
 
@@ -223,16 +244,12 @@ Keep the 12 V supply disconnected.
 
 1. Install the [Arduino IDE](https://www.arduino.cc/en/software) and the libraries listed in the
    [README](../README.md).
-2. Find the address of each DS18B20: connect one sensor at a time, run the example
-   *OneWire > DS18x20_Temperature* with the pin changed to `3`, and write down the address it prints.
-3. Open `codes/Arduino_reader_and_transmitter/Arduino_reader_and_transmitter.ino` and put your four addresses
-   in `INDIRIZZI_DS`, in the order T1, T2, T3, T4. Leave out the ambient sensor.
-4. Select the board and the port, then upload.
-5. Open the Serial Monitor at **115200 baud**.
+2. Open `codes/Arduino_reader_and_transmitter/Arduino_reader_and_transmitter.ino`, select the board and the port,
+   then upload. You do not need to change the sketch.
+3. Open the Serial Monitor at **115200 baud**.
 
-**Check:** the monitor prints `INFO: Sensore ambiente OK` (ambient sensor found) and
-`INFO: CC1101 Connection OK`. After about 10 seconds the LCD shows the
-temperatures.
+**Check:** the monitor prints `INFO: CC1101 connection OK`. The LCD shows `--.-` for the temperatures until you
+give the sensors their roles.
 
 ## Step 9 - Build the gateway
 
@@ -252,7 +269,7 @@ temperatures.
 
 TODO: photo of the gateway.
 
-**Check:** the Serial Monitor at 115200 baud prints `INFO: ESP32-Gateway CC1101 Connection OK`.
+**Check:** the Serial Monitor at 115200 baud prints `INFO: ESP32-Gateway CC1101 connection OK`.
 Close the Serial Monitor before you go on: only one program at a time can use the port.
 
 ## Step 10 - First power-up
@@ -262,18 +279,42 @@ Close the Serial Monitor before you go on: only one program at a time can use th
    (auto) and the setpoint.
 3. Connect the gateway to the computer, open `index.html` in Chrome or Edge and press **Connect Gateway**.
 4. Wait for the first data: the unit sends one line every 10 seconds.
-5. Warm T3 and then T4 with your fingers and check that the right value rises. This confirms the sensors are
+
+**If something smells or smokes, unplug the 12 V supply at once.**
+
+## Step 11 - Give each sensor its role
+
+All DS18B20 sensors look the same to the Arduino, so you tell it which is which from the dashboard. No programming.
+
+1. In the dashboard press **Sensor setup**. The PID switches off and the list shows all the sensors found.
+2. Before you start, wait until all of them show about the same temperature. Differences of a few tenths of a degree
+   are normal. Note the one that reads lowest: use it for the ambient temperature, so that you do not overestimate
+   the cooling.
+3. Hold one sensor between your fingers. After a few seconds its row turns yellow.
+4. In that row choose the role: T1, T2, T3, T4 or Ambient. Put a label with the same name on the cable.
+5. Repeat for the other sensors, then press **Close setup**.
+6. Mount the sensors on the samples, as described in [Step 5](#step-5---connect-the-sensors-and-heaters).
+
+The unit stores the roles and keeps them after a restart. If you replace a sensor, repeat this step for the new one.
+
+**Check:** the note under the list says that all the roles have a sensor.
+
+## Step 12 - Test the heaters
+
+The sensors and the heaters must already be on the samples.
+
+1. Warm T3 and then T4 with your fingers and check that the right value rises. This confirms the sensors are
    not swapped.
-6. Type a setpoint about 5 °C above room temperature and press **Set**.
-7. Press **PID ON** and stay next to the unit. The power of both channels must rise, and T3 and T4 must climb
+2. Type a setpoint about 5 °C above room temperature and press **Set**.
+3. Press **PID ON** and stay next to the unit. The power of both channels must rise, and T3 and T4 must climb
    to the setpoint.
-8. Press **PID OFF** and check that the power returns to about zero.
-9. Press **Auto** to go back to the ambient setpoint, and enter the area of each sample in the dashboard to get
+4. Press **PID OFF** and check that the power returns to about zero.
+5. Press **Auto** to go back to the ambient setpoint, and enter the area of each sample in the dashboard to get
    the cooling power in W/m2.
 
 **If something smells, smokes or goes more than 10 °C above the setpoint, unplug the 12 V supply at once.**
 
-## Step 11 - Close the box
+## Step 13 - Close the box
 
 1. Switch off and unplug everything.
 2. Fold the cables so that none of them crosses the edge of the box or presses on the radio shield.
@@ -306,10 +347,11 @@ modules straight from the supply.
 | Problem | What to check |
 | --- | --- |
 | LCD lit but empty | Turn the contrast trimmer. If nothing changes, try address `0x27` in the sketch |
-| `CC1101 Connection Error` | 3.3 V supply, the four SPI wires, the pin order of the module |
+| `CC1101 connection error` | 3.3 V supply, the four SPI wires, the pin order of the module |
 | Dashboard connects but shows no data | Antennas on both sides, `TX:RAD` on the LCD, unit powered |
-| A temperature shows `--` | Sensor address in the sketch, its wiring |
-| `Sensore ambiente non trovato` | All four sample sensors and the ambient one must be connected at power-up; until then use **Set** |
+| A temperature shows `--` | Its role in **Sensor setup**, its wiring |
+| `Ambient sensor not found` | Give a sensor the role **Ambient** in **Sensor setup**; until then use **Set** |
+| A sensor is missing in **Sensor setup** | Its wiring on port D3; then close and open the setup again |
 | Cooling power shows `--` | The note under the value gives the reason: PID off, sample not at the setpoint, area missing |
 | All temperatures show `--` | Data line on D3, common ground, VCC |
 | Heater stays cold with PID ON | 12 V supply, D5/D6 cable, T3/T4 reading and setpoint: without both, the heater stays off. It also stays off when the sample is already above the setpoint |

@@ -52,7 +52,7 @@
         .btn-off { border-color: var(--accent-red); color: var(--accent-red); }
         .btn-radio { border-color: #a855f7; color: #a855f7; }
 
-        /* LAYOUT DASHBOARD A 3 BLOCCHI */
+        /* 3-BLOCK DASHBOARD LAYOUT */
         .dashboard-grid {
             display: grid;
             grid-template-columns: 1fr 2fr 1fr;
@@ -93,7 +93,7 @@
         .card .value { font-size: 26px; font-weight: bold; }
         .card .unit { font-size: 14px; color: #64748b; }
 
-        /* Stile LED Indicatori di Stato */
+        /* Status LEDs */
         .status-container {
             display: flex;
             align-items: center;
@@ -114,7 +114,7 @@
         .led-purple { background-color: #a855f7; box-shadow: 0 0 8px #a855f7; }
         .led-amber { background-color: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
 
-        /* Contenitore Grafici a 2 colonne */
+        /* 2-column chart container */
         .charts-container {
             display: grid;
             grid-template-columns: 1fr;
@@ -148,7 +148,32 @@
             text-align: center;
         }
 
-        /* Setpoint e potenza di raffreddamento */
+        /* Sensor setup */
+        .sensor-panel {
+            background-color: var(--card-bg);
+            border: 1px solid var(--accent-blue);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 20px;
+        }
+        .sensor-panel h2 { margin: 0 0 8px 0; font-size: 16px; color: var(--accent-blue); }
+        .sensor-panel ol { margin: 0 0 12px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+        .sensor-panel table { border-collapse: collapse; width: 100%; max-width: 760px; font-size: 14px; }
+        .sensor-panel th { text-align: left; font-size: 13px; color: #94a3b8; }
+        .sensor-panel th, .sensor-panel td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--border-color); }
+        .sensor-panel td.num { font-variant-numeric: tabular-nums; }
+        .sensor-panel tr.warming td { color: #fbbf24; font-weight: bold; }
+        .sensor-panel select {
+            background: #020617;
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            padding: 6px;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .sensor-panel .note { font-size: 14px; margin: 10px 0; }
+
+        /* Setpoint and cooling power */
         .cooling-grid {
             display: grid;
             grid-template-columns: 1fr;
@@ -194,9 +219,25 @@
             <button id="btnPidOn" class="btn btn-on" disabled>PID ON</button>
             <button id="btnPidOff" class="btn btn-off" disabled>PID OFF</button>
             <button id="btnRadio" class="btn btn-radio" disabled>Send RADIO</button>
+            <button id="btnSensors" class="btn" disabled>Sensor setup</button>
             <button id="btnExport" class="btn" disabled>Export CSV</button>
         </div>
     </header>
+
+    <div id="sensorPanel" class="sensor-panel" hidden>
+        <h2>Sensor setup</h2>
+        <ol>
+            <li>Hold one sensor between your fingers for a few seconds. Its row turns yellow.</li>
+            <li>Choose its role in that row. The unit remembers it, also after a restart.</li>
+            <li>Repeat for the other sensors, then close the setup.</li>
+        </ol>
+        <table>
+            <thead><tr><th>Sensor</th><th>Temperature</th><th>Change</th><th>Role</th></tr></thead>
+            <tbody id="sensorRows"></tbody>
+        </table>
+        <div id="sensorNote" class="note" role="status"></div>
+        <button id="btnSensorsClose" class="btn btn-small">Close setup</button>
+    </div>
 
     <div class="dashboard-grid">
         <div class="column-stack">
@@ -239,7 +280,7 @@
                 </div>
                 <div class="input-group">
                     <label style="font-size: 11px; color:#64748b">Avg Samples:</label>
-                    <input type="number" id="avgWindowInput" value="5" min="1" max="60" step="1" title="Numero di campioni per la media mobile locale">
+                    <input type="number" id="avgWindowInput" value="5" min="1" max="60" step="1" title="Number of samples of the moving average">
                 </div>
             </div>
         </div>
@@ -297,7 +338,7 @@
     </div>
 
     <div id="console" class="console-box">
-        <div class="log-entry">System aligned. Real-time moving average engine ready.</div>
+        <div class="log-entry">Ready. Press Connect Gateway to start.</div>
     </div>
 
     <script>
@@ -309,15 +350,15 @@
         const maxDataPoints = 60; 
         let currentRadioState = false; // false = USB, true = RADIO
 
-        // BUFFER PER MEDIA MOBILE (Gestiti dal PC)
+        // MOVING AVERAGE BUFFERS (kept by the PC)
         const maBuffer = {
             t1: [], t2: [], t3: [], t4: [], p1: [], p2: [], mlx: [], irr: [], tamb: []
         };
 
-        // Ultima riga CTRL ricevuta: temperatura ambiente, setpoint e modo
-        let controllo = null;
-        const CTRL_SCADENZA = 15000;     // ms: oltre, i dati non sono piu' attuali
-        const TOLLERANZA_SETPOINT = 0.5; // gradi C: entro questo scarto il PCool e' stabile
+        // Last CTRL line received: ambient temperature, setpoint and mode
+        let control = null;
+        const CONTROL_TIMEOUT = 15000;     // ms: after this, the data are too old
+        const SETPOINT_TOLERANCE = 0.5; // degrees C: within this offset PCool is steady
 
 
         const btnConnect = document.getElementById('btnConnect');
@@ -331,19 +372,20 @@
         const avgWindowInput = document.getElementById('avgWindowInput');
         const btnAuto = document.getElementById('btnAuto');
         const btnSet = document.getElementById('btnSet');
+        const btnSensors = document.getElementById('btnSensors');
         const setpointInput = document.getElementById('setpointInput');
         const area1Input = document.getElementById('area1Input');
         const area2Input = document.getElementById('area2Input');
 
-        // Le aree restano memorizzate in questo browser
-        [area1Input, area2Input].forEach((campo) => {
-            try { campo.value = localStorage.getItem('fresco_' + campo.id) || ''; } catch(e){}
-            campo.addEventListener('change', () => {
-                try { localStorage.setItem('fresco_' + campo.id, campo.value); } catch(e){}
+        // The areas are remembered by this browser
+        [area1Input, area2Input].forEach((field) => {
+            try { field.value = localStorage.getItem('fresco_' + field.id) || ''; } catch(e){}
+            field.addEventListener('change', () => {
+                try { localStorage.setItem('fresco_' + field.id, field.value); } catch(e){}
             });
         });
 
-        // --- INIZIALIZZAZIONE GRAFICI ---
+        // --- CHARTS ---
         const ctxTemp = document.getElementById('tempChart').getContext('2d');
         const tempChart = new Chart(ctxTemp, {
             type: 'line',
@@ -438,11 +480,16 @@
             options: { responsive: true, scales: { y: { grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }, x: { ticks: { color: '#94a3b8' } } }, plugins: { title: { display: true, text: 'Net Cooling Power, at setpoint only (W/m²)', color: '#f8fafc' }, legend: { labels: { color: '#f8fafc' } } } }
         });
 
-        // --- CONNESSIONE SERIALE E LETTURA ---
+        // --- SERIAL CONNECTION AND READING ---
         btnConnect.addEventListener('click', async () => {
             if (port) {
+                if (!sensorPanel.hidden) {
+                    sensorPanel.hidden = true;
+                    clearInterval(sensorTimer);
+                    await sendCommand("SCAN OFF");
+                }
                 if (reader) { try { await reader.cancel(); } catch(e){} }
-                // La porta si chiude solo dopo che il flusso di lettura e' terminato
+                // The port closes only after the reading stream has ended
                 try { await readableStreamClosed; } catch(e){}
                 try { if (port) await port.close(); } catch(e){}
                 if (port) setDisconnectedState();
@@ -454,9 +501,9 @@
                 return;
             }
             try {
-                const scelta = await navigator.serial.requestPort();
-                await scelta.open({ baudRate: 115200 });
-                port = scelta;
+                const chosenPort = await navigator.serial.requestPort();
+                await chosenPort.open({ baudRate: 115200 });
+                port = chosenPort;
                 setConnectedState();
                 readFromGateway(); 
             } catch (error) {
@@ -467,10 +514,10 @@
         async function readFromGateway() {
             const textDecoder = new TextDecoderStream();
             readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
-            readableStreamClosed.catch(() => {}); // l'errore viene gestito qui sotto
+            readableStreamClosed.catch(() => {}); // the error is handled below
             reader = textDecoder.readable.getReader();
-            const portaLetta = port;
-            let interrotta = false;
+            const readPort = port;
+            let interrupted = false;
             try {
                 while (true) {
                     const { value, done } = await reader.read();
@@ -482,27 +529,27 @@
                             const completeLine = inputBuffer.slice(0, lineEndIndex).trim();
                             inputBuffer = inputBuffer.slice(lineEndIndex + 1);
                             if (completeLine.length > 0) {
-                                elaboraStringaGateway(completeLine);
+                                processLine(completeLine);
                             }
                         }
                     }
                 }
             } catch (error) {
                 logToConsole("Stream reception error: " + error.message, "log-err");
-                interrotta = true;
+                interrupted = true;
             } finally {
                 reader.releaseLock();
             }
-            // Cavo scollegato: torna allo stato iniziale, cosi' ci si puo' ricollegare
-            if (interrotta && port === portaLetta) {
+            // Cable unplugged: back to the initial state, ready to reconnect
+            if (interrupted && port === readPort) {
                 port = null;
                 inputBuffer = "";
                 setDisconnectedState();
-                try { await portaLetta.close(); } catch(e){}
+                try { await readPort.close(); } catch(e){}
             }
         }
 
-        async function inviaComando(cmd) {
+        async function sendCommand(cmd) {
             if (!port || !port.writable) return;
             try {
                 const encoder = new TextEncoder();
@@ -515,23 +562,23 @@
             }
         }
 
-        btnPidOn.addEventListener('click', () => inviaComando("ON"));
-        btnPidOff.addEventListener('click', () => inviaComando("OFF"));
-        btnRadio.addEventListener('click', () => inviaComando("RADIO"));
-        btnAuto.addEventListener('click', () => inviaComando("AUTO"));
+        btnPidOn.addEventListener('click', () => { closeSensorSetup(false); sendCommand("ON"); });
+        btnPidOff.addEventListener('click', () => sendCommand("OFF"));
+        btnRadio.addEventListener('click', () => sendCommand("RADIO"));
+        btnAuto.addEventListener('click', () => sendCommand("AUTO"));
         btnSet.addEventListener('click', () => {
             const v = parseFloat(setpointInput.value);
             if (Number.isNaN(v) || v < -20 || v > 60) {
                 logToConsole("Setpoint must be between -20 and 60 °C.", "log-err");
                 return;
             }
-            inviaComando("SET " + v.toFixed(1));
+            sendCommand("SET " + v.toFixed(1));
         });
 
-        // --- MOTORE MEDIA MOBILE ---
+        // --- MOVING AVERAGE ---
         function getMovingAverage(array, newValue, windowSize) {
             if (newValue === null) {
-                array.length = 0;   // dopo un guasto la media riparte da zero
+                array.length = 0;   // after a fault the average starts again
                 return null;
             }
             array.push(newValue);
@@ -542,81 +589,82 @@
             return sum / array.length;
         }
 
-        // --- ELABORAZIONE DATI RICEVUTI ---
-        function elaboraStringaGateway(line) {
+        // --- RECEIVED DATA ---
+        function processLine(line) {
             if (line.startsWith("INFO:")) {
                 logToConsole(line, "log-out");
-                if (line === "INFO: CC1101 Connection Error") {
-                    // FRESCO-Core without radio module: data go out on USB
-                    currentRadioState = false;
-                    aggiornaVisualizzazioneStati(null, false);
-                } else if (line.includes("RADIO")) {
+                if (line === "INFO: Output: RADIO") {
                     currentRadioState = true;
-                    aggiornaVisualizzazioneStati(null, true);
-                } else if (line.includes("SERIALE") || line.includes("USB")) {
+                    showStatus(null, true);
+                } else if (line === "INFO: Output: USB" || line === "INFO: CC1101 connection error") {
+                    // Without the radio module the data go out on USB
                     currentRadioState = false;
-                    aggiornaVisualizzazioneStati(null, false);
-                } else if (line.includes("PID Attivato")) {
-                    aggiornaVisualizzazioneStati(true, null);
-                } else if (line.includes("PID Disattivato")) {
-                    aggiornaVisualizzazioneStati(false, null);
+                    showStatus(null, false);
+                } else if (line === "INFO: PID on") {
+                    showStatus(true, null);
+                } else if (line === "INFO: PID off" || line.startsWith("INFO: Sensor setup started")) {
+                    showStatus(false, null);
                 }
                 return;
             }
 
             const tokens = line.split(',');
-            // Sensore guasto (-127 oppure lux negativi): valore nullo, non entra in medie e grafici
-            const leggi = (testo) => {
-                const v = parseFloat(testo);
+            if (tokens[0] === "SENS") {
+                processSensorLine(tokens);
+                return;
+            }
+            // Faulty sensor (-127, or negative lux): null, left out of averages and charts
+            const readValue = (text) => {
+                const v = parseFloat(text);
                 return (Number.isNaN(v) || v === -127) ? null : v;
             };
 
             if (tokens[0] === "CTRL") {
                 if (tokens.length < 4) return;
-                controllo = { tamb: leggi(tokens[1]), setpoint: leggi(tokens[2]), auto: tokens[3] === "A", ora: Date.now() };
-                mostraControllo();
+                control = { tamb: readValue(tokens[1]), setpoint: readValue(tokens[2]), auto: tokens[3] === "A", time: Date.now() };
+                showControl();
                 return;
             }
             if (tokens.length < 9) return; 
 
-            const adesso = new Date();
-            const timeStr = adesso.toLocaleTimeString();
-            const dateStr = adesso.toLocaleDateString();
+            const nowDate = new Date();
+            const timeStr = nowDate.toLocaleTimeString();
+            const dateStr = nowDate.toLocaleDateString();
 
-            // 1. LETTURA DATI GREZZI (RAW) SPEDITI DA ARDUINO
+            // 1. RAW DATA SENT BY THE ARDUINO
             const isPidActive = parseInt(tokens[0]) === 1;
-            const raw_t1 = leggi(tokens[1]);
-            const raw_t3 = leggi(tokens[2]);
-            const raw_p1 = leggi(tokens[3]);
-            const raw_t2 = leggi(tokens[4]);
-            const raw_t4 = leggi(tokens[5]);
-            const raw_p2 = leggi(tokens[6]);
-            const lux = leggi(tokens[7]);
+            const raw_t1 = readValue(tokens[1]);
+            const raw_t3 = readValue(tokens[2]);
+            const raw_p1 = readValue(tokens[3]);
+            const raw_t2 = readValue(tokens[4]);
+            const raw_t4 = readValue(tokens[5]);
+            const raw_p2 = readValue(tokens[6]);
+            const lux = readValue(tokens[7]);
             const raw_lux = (lux === null || lux < 0) ? null : lux;
-            const raw_tmlx = leggi(tokens[8]);
+            const raw_tmlx = readValue(tokens[8]);
 
             const irr_cal = parseFloat(irrCalInput.value) || 3.4;
             const raw_irradiance = raw_lux === null ? null : (raw_lux * 0.0079) * irr_cal;
 
-            // Ambiente, setpoint e potenza netta di raffreddamento
-            if (controllo && Date.now() - controllo.ora > CTRL_SCADENZA) {
-                controllo = null;
-                mostraControllo();
+            // Ambient, setpoint and net cooling power
+            if (control && Date.now() - control.time > CONTROL_TIMEOUT) {
+                control = null;
+                showControl();
             }
-            const raw_tamb = controllo ? controllo.tamb : null;
-            const setpoint = controllo ? controllo.setpoint : null;
-            const area1 = leggiArea(area1Input);
-            const area2 = leggiArea(area2Input);
-            const pc1 = calcolaPCool(isPidActive, raw_t3, setpoint, raw_p1, area1);
-            const pc2 = calcolaPCool(isPidActive, raw_t4, setpoint, raw_p2, area2);
+            const raw_tamb = control ? control.tamb : null;
+            const setpoint = control ? control.setpoint : null;
+            const area1 = readArea(area1Input);
+            const area2 = readArea(area2Input);
+            const pc1 = computePCool(isPidActive, raw_t3, setpoint, raw_p1, area1);
+            const pc2 = computePCool(isPidActive, raw_t4, setpoint, raw_p2, area2);
 
-            // 2. SALVATAGGIO DEI DATI PURI (RAW) NEL LOG CSV PER ANALISI SUCCESSIVE
+            // 2. RAW DATA SAVED IN THE CSV LOG
             csvDataLog.push([dateStr, timeStr, isPidActive?1:0, raw_t1, raw_t3, raw_p1, raw_t2, raw_t4, raw_p2, raw_lux, raw_tmlx, raw_irradiance === null ? null : raw_irradiance.toFixed(2),
-                raw_tamb, setpoint, controllo ? (controllo.auto ? "AUTO" : "MANUAL") : null, area1, area2,
-                pc1.valore === null ? null : pc1.valore.toFixed(2), pc2.valore === null ? null : pc2.valore.toFixed(2)]);
+                raw_tamb, setpoint, control ? (control.auto ? "AUTO" : "MANUAL") : null, area1, area2,
+                pc1.value === null ? null : pc1.value.toFixed(2), pc2.value === null ? null : pc2.value.toFixed(2)]);
             btnExport.disabled = false;
 
-            // 3. APPLICAZIONE MEDIA MOBILE IN BASE ALLA FINESTRA SCELTA DALL'UTENTE
+            // 3. MOVING AVERAGE OVER THE WINDOW CHOSEN BY THE USER
             let windowSize = parseInt(avgWindowInput.value) || 1;
             if (windowSize < 1) windowSize = 1;
 
@@ -631,67 +679,221 @@
 
             const avg_tamb = getMovingAverage(maBuffer.tamb, raw_tamb, windowSize);
 
-            // 4. AGGIORNAMENTO INTERFACCIA VISIVA (Usa i dati filtrati per evitare tremolii)
-            aggiornaVisualizzazioneStati(isPidActive, currentRadioState);
+            // 4. DISPLAY (filtered data, for steady numbers)
+            showStatus(isPidActive, currentRadioState);
 
-            const mostra = (v, decimali) => v === null ? "--" : v.toFixed(decimali);
-            document.getElementById('valT1').innerText = mostra(avg_t1, 1);
-            document.getElementById('valT2').innerText = mostra(avg_t2, 1);
-            document.getElementById('valT3').innerText = mostra(avg_t3, 1);
-            document.getElementById('valT4').innerText = mostra(avg_t4, 1);
-            document.getElementById('valP1').innerText = mostra(avg_p1, 2);
-            document.getElementById('valP2').innerText = mostra(avg_p2, 2);
-            document.getElementById('valMlx').innerText = mostra(avg_tmlx, 1);
-            document.getElementById('valIrr').innerText = mostra(avg_irr, 1);
+            const show = (v, decimals) => v === null ? "--" : v.toFixed(decimals);
+            document.getElementById('valT1').innerText = show(avg_t1, 1);
+            document.getElementById('valT2').innerText = show(avg_t2, 1);
+            document.getElementById('valT3').innerText = show(avg_t3, 1);
+            document.getElementById('valT4').innerText = show(avg_t4, 1);
+            document.getElementById('valP1').innerText = show(avg_p1, 2);
+            document.getElementById('valP2').innerText = show(avg_p2, 2);
+            document.getElementById('valMlx').innerText = show(avg_tmlx, 1);
+            document.getElementById('valIrr').innerText = show(avg_irr, 1);
 
-            document.getElementById('valPc1').innerText = mostra(pc1.valore, 1);
-            document.getElementById('valPc2').innerText = mostra(pc2.valore, 1);
-            document.getElementById('notePc1').innerText = pc1.nota;
-            document.getElementById('notePc2').innerText = pc2.nota;
+            document.getElementById('valPc1').innerText = show(pc1.value, 1);
+            document.getElementById('valPc2').innerText = show(pc2.value, 1);
+            document.getElementById('notePc1').innerText = pc1.note;
+            document.getElementById('notePc2').innerText = pc2.note;
 
-            // 5. AGGIORNAMENTO GRAFICI
+            // 5. CHARTS
             updateChart(tempChart, timeStr, [avg_t1, avg_t2, avg_t3, avg_t4, avg_tamb]);
             updateChart(powerChart, timeStr, [avg_p1, avg_p2]);
             updateChart(irradianceChart, timeStr, [avg_irr, avg_tmlx]);
-            updateChart(coolingChart, timeStr, [pc1.valore, pc2.valore]);
+            updateChart(coolingChart, timeStr, [pc1.value, pc2.value]);
         }
 
-        // --- SETPOINT E POTENZA DI RAFFREDDAMENTO ---
-        function leggiArea(campo) {
-            const v = parseFloat(campo.value);
+        // --- SETPOINT AND COOLING POWER ---
+        function readArea(field) {
+            const v = parseFloat(field.value);
             return v > 0 ? v : null;
         }
 
-        // A temperatura stabile la potenza del riscaldatore uguaglia il calore perso dal campione.
-        // Lontano dal setpoint il campione accumula o cede calore e il valore non sarebbe corretto.
-        function calcolaPCool(pidAttivo, temp, setpoint, potenza, area) {
-            if (!pidAttivo) return { valore: null, nota: "PID off" };
-            if (setpoint === null) return { valore: null, nota: "No setpoint" };
-            if (temp === null || potenza === null) return { valore: null, nota: "Sensor fault" };
-            if (area === null) return { valore: null, nota: "Enter the sample area" };
-            const scarto = temp - setpoint;
-            if (Math.abs(scarto) > TOLLERANZA_SETPOINT) {
-                return { valore: null, nota: scarto < 0 ? "Heating up to setpoint" : "Sample above setpoint" };
+        // At a steady temperature the heater power equals the heat lost by the sample.
+        // Away from the setpoint the sample stores or releases heat, and the value would be wrong.
+        function computePCool(pidOn, temp, setpoint, power, area) {
+            if (!pidOn) return { value: null, note: "PID off" };
+            if (setpoint === null) return { value: null, note: "No setpoint" };
+            if (temp === null || power === null) return { value: null, note: "Sensor fault" };
+            if (area === null) return { value: null, note: "Enter the sample area" };
+            const offset = temp - setpoint;
+            if (Math.abs(offset) > SETPOINT_TOLERANCE) {
+                return { value: null, note: offset < 0 ? "Heating up to setpoint" : "Sample above setpoint" };
             }
-            return { valore: potenza / (area * 1e-4), nota: "At setpoint" };
+            return { value: power / (area * 1e-4), note: "At setpoint" };
         }
 
-        function mostraControllo() {
-            const testo = (v) => v === null ? "--" : v.toFixed(1);
-            document.getElementById('valTamb').innerText = controllo ? testo(controllo.tamb) : "--";
-            document.getElementById('valSetpoint').innerText = controllo ? testo(controllo.setpoint) : "--";
-            document.getElementById('noteTamb').innerText = controllo && controllo.tamb === null ? "Sensor not found" : "";
-            let nota = "";
-            if (controllo) {
-                if (!controllo.auto) nota = "Manual";
-                else if (controllo.setpoint === null) nota = "Auto: no ambient sensor, heaters off";
-                else nota = "Auto: follows ambient";
+        function showControl() {
+            const text = (v) => v === null ? "--" : v.toFixed(1);
+            document.getElementById('valTamb').innerText = control ? text(control.tamb) : "--";
+            document.getElementById('valSetpoint').innerText = control ? text(control.setpoint) : "--";
+            document.getElementById('noteTamb').innerText = control && control.tamb === null ? "Sensor not found" : "";
+            let note = "";
+            if (control) {
+                if (!control.auto) note = "Manual";
+                else if (control.setpoint === null) note = "Auto: no ambient sensor, heaters off";
+                else note = "Auto: follows ambient";
             }
-            document.getElementById('noteSetpoint').innerText = nota;
+            document.getElementById('noteSetpoint').innerText = note;
         }
 
-        // --- FUNZIONI DI SERVIZIO E GRAFICA ---
-        function aggiornaVisualizzazioneStati(pidState, radioState) {
+        // =====================================================================
+        // SENSOR SETUP: gives a role (T1, T2...) to each DS18B20
+        // =====================================================================
+        const ROLES = {
+            T1: "T1 - material 1, free", T3: "T3 - material 1, heated",
+            T2: "T2 - material 2, free", T4: "T4 - material 2, heated", TA: "Ambient"
+        };
+        const WARMING = 1.0;            // degrees C above the starting value: the sensor in the fingers
+        const SENSOR_TIMEOUT = 15000;   // ms without news: the sensor is no longer there
+        const ROLE_RETRY = 5000;        // ms before sending again a role that got lost
+
+        const sensorPanel = document.getElementById('sensorPanel');
+        const sensorRows = document.getElementById('sensorRows');
+        const sensorNote = document.getElementById('sensorNote');
+        const foundSensors = new Map();   // address -> { temp, start, role, seen, row, ... }
+        let sensorTimer = null;
+        let setupStart = 0;
+        let lastSensorLine = 0;
+        let emptyBus = false;
+        let pendingRole = null;           // { address, role, tries, sent }
+
+        btnSensors.addEventListener('click', () => sensorPanel.hidden ? openSensorSetup() : closeSensorSetup(true));
+        document.getElementById('btnSensorsClose').addEventListener('click', () => closeSensorSetup(true));
+
+        function openSensorSetup() {
+            foundSensors.clear();
+            sensorRows.replaceChildren();
+            pendingRole = null;
+            emptyBus = false;
+            lastSensorLine = 0;
+            setupStart = Date.now();
+            sensorPanel.hidden = false;
+            sensorNote.innerText = "Searching for sensors...";
+            sendCommand("SCAN");
+            clearInterval(sensorTimer);
+            sensorTimer = setInterval(checkSensorSetup, 1000);
+        }
+
+        function closeSensorSetup(tellUnit) {
+            if (sensorPanel.hidden) return;
+            sensorPanel.hidden = true;
+            clearInterval(sensorTimer);
+            if (tellUnit) sendCommand("SCAN OFF");
+        }
+
+        // SENS,NUMBER,TOTAL,ADDRESS,ROLE,TEMPERATURE
+        function processSensorLine(tokens) {
+            if (sensorPanel.hidden || tokens.length < 6) return;
+            lastSensorLine = Date.now();
+            emptyBus = parseInt(tokens[2]) === 0;
+            if (emptyBus) return showSensorNote();
+
+            const [address, role] = [tokens[3], tokens[4]];
+            const value = parseFloat(tokens[5]);
+            const temp = Number.isNaN(value) || value === -127 ? null : value;
+            let s = foundSensors.get(address);
+            if (!s) {
+                s = { start: temp };
+                foundSensors.set(address, s);
+                addSensorRow(address, s);
+            }
+            if (s.start === null) s.start = temp;
+            s.temp = temp;
+            s.role = role;
+            s.seen = Date.now();
+            // The lowest value seen is the reference, so that a sensor cooling down can be used again
+            if (temp !== null && temp < s.start) s.start = temp;
+
+            if (pendingRole && pendingRole.address === address && pendingRole.role === role) {
+                logToConsole("Sensor " + address.slice(-6) + ": " + (ROLES[role] || "no role"), "log-out");
+                pendingRole = null;
+                foundSensors.forEach((x) => { x.start = x.temp; });
+            }
+            showSensors();
+        }
+
+        function addSensorRow(address, s) {
+            s.row = document.createElement('tr');
+            const cells = [0, 1, 2, 3].map(() => s.row.appendChild(document.createElement('td')));
+            cells[0].innerText = "..." + address.slice(-6);
+            cells[0].title = address;
+            cells[1].className = cells[2].className = "num";
+            [, s.tempCell, s.changeCell] = cells;
+            s.select = document.createElement('select');
+            s.select.setAttribute('aria-label', "Role of sensor " + address.slice(-6));
+            s.select.append(new Option("Not used", "-"), ...Object.entries(ROLES).map(([k, v]) => new Option(v, k)));
+            s.select.addEventListener('change', () => {
+                const role = s.select.value;
+                pendingRole = { address, role, tries: 0, sent: 0, old: s.role };
+                sendRole();
+            });
+            cells[3].append(s.select);
+            sensorRows.append(s.row);
+        }
+
+        function sendRole() {
+            pendingRole.tries++;
+            pendingRole.sent = Date.now();
+            const { address, role, old } = pendingRole;
+            // "Not used": frees the role that the sensor had
+            sendCommand(role === "-" ? "MAP " + old + " NONE" : "MAP " + role + " " + address);
+            showSensorNote();
+        }
+
+        function showSensors() {
+            // Only the sensor that rises most is marked: the others may warm up a little nearby
+            let hottest = null;
+            foundSensors.forEach((s) => {
+                s.change = s.temp === null || s.start === null ? null : s.temp - s.start;
+                if (s.change !== null && s.change >= WARMING && (!hottest || s.change > hottest.change)) hottest = s;
+            });
+            foundSensors.forEach((s, address) => {
+                s.tempCell.innerText = s.temp === null ? "--" : s.temp.toFixed(1) + " °C";
+                s.changeCell.innerText = s.change === null ? "--" : "+" + s.change.toFixed(1) + " °C";
+                s.row.className = s === hottest ? "warming" : "";
+                const waiting = pendingRole && pendingRole.address === address;
+                if (!waiting && document.activeElement !== s.select) s.select.value = s.role;
+            });
+            showSensorNote();
+        }
+
+        function showSensorNote() {
+            if (emptyBus) sensorNote.innerText = "No DS18B20 found. Check the wiring on port D3, then open the setup again.";
+            else if (pendingRole) sensorNote.innerText = "Saving...";
+            else if (foundSensors.size) {
+                const used = [...foundSensors.values()].map((s) => s.role);
+                const missing = Object.keys(ROLES).filter((r) => !used.includes(r));
+                sensorNote.innerText = missing.length
+                    ? "Still without a sensor: " + missing.map((r) => r === "TA" ? "Ambient (not needed with a DHT22)" : r).join(", ") + "."
+                    : "All the roles have a sensor.";
+            }
+        }
+
+        function checkSensorSetup() {
+            const now = Date.now();
+            foundSensors.forEach((s, address) => {
+                if (now - s.seen > SENSOR_TIMEOUT) {
+                    s.row.remove();
+                    foundSensors.delete(address);
+                }
+            });
+            if (pendingRole && now - pendingRole.sent > ROLE_RETRY) {
+                if (pendingRole.tries < 3) return sendRole();
+                logToConsole("The role was not saved. Try again.", "log-err");
+                pendingRole = null;
+                showSensors();
+            }
+            if (now - Math.max(lastSensorLine, setupStart) > SENSOR_TIMEOUT) {
+                sensorNote.innerText = "No answer from the unit. Check that it is on, in range and running the latest firmware.";
+                setupStart = now;
+                sendCommand("SCAN");
+            }
+        }
+
+        // --- HELPERS ---
+        function showStatus(pidState, radioState) {
             if (pidState !== null) {
                 const txtPid = document.getElementById('txtPid');
                 const ledPid = document.getElementById('ledPid');
@@ -733,7 +935,7 @@
             chart.update('none'); 
         }
 
-        // SALVA IL CSV (Conterrà sempre i dati fisici non alterati dalla media!)
+        // CSV EXPORT (always the raw data, never the averages)
         btnExport.addEventListener('click', () => {
             let csvContent = "data:text/csv;charset=utf-8,Date,Time,PID_Active,T1_RAW,T3_RAW,Power1_RAW,T2_RAW,T4_RAW,Power2_RAW,Lux_RAW,T_MLX_RAW,Irradiance_W_m2_RAW,T_amb,Setpoint,Setpoint_Mode,Area1_cm2,Area2_cm2,PCool1_W_m2,PCool2_W_m2\n";
             csvDataLog.forEach(row => { csvContent += row.join(",") + "\n"; });
@@ -755,10 +957,11 @@
             btnPidOff.disabled = false;
             btnRadio.disabled = false;
             btnAuto.disabled = false;
+            btnSensors.disabled = false;
             btnSet.disabled = false;
             // FRESCO-Core starts in RADIO mode
             currentRadioState = true;
-            aggiornaVisualizzazioneStati(null, true);
+            showStatus(null, true);
             logToConsole("Serial connection established at 115200 baud.", "log-out");
         }
 
@@ -771,9 +974,11 @@
             btnPidOff.disabled = true;
             btnRadio.disabled = true;
             btnAuto.disabled = true;
+            btnSensors.disabled = true;
+            closeSensorSetup(false);
             btnSet.disabled = true;
-            controllo = null;
-            mostraControllo();
+            control = null;
+            showControl();
             document.getElementById('txtPid').innerText = "---";
             document.getElementById('txtLink').innerText = "---";
             document.getElementById('ledPid').className = "led-indicator";

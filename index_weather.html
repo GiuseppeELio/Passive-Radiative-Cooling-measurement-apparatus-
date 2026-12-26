@@ -52,7 +52,7 @@
         .btn-off { border-color: var(--accent-red); color: var(--accent-red); }
         .btn-radio { border-color: #a855f7; color: #a855f7; }
 
-        /* LAYOUT DASHBOARD A 3 BLOCCHI */
+        /* 3-BLOCK DASHBOARD LAYOUT */
         .dashboard-grid {
             display: grid;
             grid-template-columns: 1fr 2fr 1fr;
@@ -93,7 +93,7 @@
         .card .value { font-size: 26px; font-weight: bold; }
         .card .unit { font-size: 14px; color: #64748b; }
 
-        /* Stile LED Indicatori di Stato */
+        /* Status LEDs */
         .status-container {
             display: flex;
             align-items: center;
@@ -114,7 +114,7 @@
         .led-purple { background-color: #a855f7; box-shadow: 0 0 8px #a855f7; }
         .led-amber { background-color: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
 
-        /* Contenitore Grafici a 2 colonne */
+        /* 2-column chart container */
         .charts-container {
             display: grid;
             grid-template-columns: 1fr;
@@ -148,7 +148,7 @@
             text-align: center;
         }
 
-        /* Riferimento meteo */
+        /* Weather reference */
         .weather-box {
             background-color: var(--card-bg);
             border: 1px solid var(--border-color);
@@ -176,7 +176,32 @@
         .credits { font-size: 12px; color: #94a3b8; }
         .credits a { color: var(--accent-blue); }
 
-        /* Setpoint e potenza di raffreddamento */
+        /* Sensor setup */
+        .sensor-panel {
+            background-color: var(--card-bg);
+            border: 1px solid var(--accent-blue);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 20px;
+        }
+        .sensor-panel h2 { margin: 0 0 8px 0; font-size: 16px; color: var(--accent-blue); }
+        .sensor-panel ol { margin: 0 0 12px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+        .sensor-panel table { border-collapse: collapse; width: 100%; max-width: 760px; font-size: 14px; }
+        .sensor-panel th { text-align: left; font-size: 13px; color: #94a3b8; }
+        .sensor-panel th, .sensor-panel td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--border-color); }
+        .sensor-panel td.num { font-variant-numeric: tabular-nums; }
+        .sensor-panel tr.warming td { color: #fbbf24; font-weight: bold; }
+        .sensor-panel select {
+            background: #020617;
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            padding: 6px;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .sensor-panel .note { font-size: 14px; margin: 10px 0; }
+
+        /* Setpoint and cooling power */
         .cooling-grid {
             display: grid;
             grid-template-columns: 1fr;
@@ -222,9 +247,25 @@
             <button id="btnPidOn" class="btn btn-on" disabled>PID ON</button>
             <button id="btnPidOff" class="btn btn-off" disabled>PID OFF</button>
             <button id="btnRadio" class="btn btn-radio" disabled>Send RADIO</button>
+            <button id="btnSensors" class="btn" disabled>Sensor setup</button>
             <button id="btnExport" class="btn" disabled>Export CSV</button>
         </div>
     </header>
+
+    <div id="sensorPanel" class="sensor-panel" hidden>
+        <h2>Sensor setup</h2>
+        <ol>
+            <li>Hold one sensor between your fingers for a few seconds. Its row turns yellow.</li>
+            <li>Choose its role in that row. The unit remembers it, also after a restart.</li>
+            <li>Repeat for the other sensors, then close the setup.</li>
+        </ol>
+        <table>
+            <thead><tr><th>Sensor</th><th>Temperature</th><th>Change</th><th>Role</th></tr></thead>
+            <tbody id="sensorRows"></tbody>
+        </table>
+        <div id="sensorNote" class="note" role="status"></div>
+        <button id="btnSensorsClose" class="btn btn-small">Close setup</button>
+    </div>
 
     <div class="dashboard-grid">
         <div class="column-stack">
@@ -267,7 +308,7 @@
                 </div>
                 <div class="input-group">
                     <label style="font-size: 11px; color:#64748b">Avg Samples:</label>
-                    <input type="number" id="avgWindowInput" value="5" min="1" max="60" step="1" title="Numero di campioni per la media mobile locale">
+                    <input type="number" id="avgWindowInput" value="5" min="1" max="60" step="1" title="Number of samples of the moving average">
                 </div>
             </div>
         </div>
@@ -377,7 +418,7 @@
     </div>
 
     <div id="console" class="console-box">
-        <div class="log-entry">System aligned. Real-time moving average engine ready.</div>
+        <div class="log-entry">Ready. Press Connect Gateway to start.</div>
     </div>
 
     <script>
@@ -389,15 +430,15 @@
         const maxDataPoints = 60; 
         let currentRadioState = false; // false = USB, true = RADIO
 
-        // BUFFER PER MEDIA MOBILE (Gestiti dal PC)
+        // MOVING AVERAGE BUFFERS (kept by the PC)
         const maBuffer = {
             t1: [], t2: [], t3: [], t4: [], p1: [], p2: [], mlx: [], irr: [], tamb: []
         };
 
-        // Ultima riga CTRL ricevuta: temperatura ambiente, setpoint e modo
-        let controllo = null;
-        const CTRL_SCADENZA = 15000;     // ms: oltre, i dati non sono piu' attuali
-        const TOLLERANZA_SETPOINT = 0.5; // gradi C: entro questo scarto il PCool e' stabile
+        // Last CTRL line received: ambient temperature, setpoint and mode
+        let control = null;
+        const CONTROL_TIMEOUT = 15000;     // ms: after this, the data are too old
+        const SETPOINT_TOLERANCE = 0.5; // degrees C: within this offset PCool is steady
 
 
         const btnConnect = document.getElementById('btnConnect');
@@ -411,19 +452,20 @@
         const avgWindowInput = document.getElementById('avgWindowInput');
         const btnAuto = document.getElementById('btnAuto');
         const btnSet = document.getElementById('btnSet');
+        const btnSensors = document.getElementById('btnSensors');
         const setpointInput = document.getElementById('setpointInput');
         const area1Input = document.getElementById('area1Input');
         const area2Input = document.getElementById('area2Input');
 
-        // Le aree restano memorizzate in questo browser
-        [area1Input, area2Input].forEach((campo) => {
-            try { campo.value = localStorage.getItem('fresco_' + campo.id) || ''; } catch(e){}
-            campo.addEventListener('change', () => {
-                try { localStorage.setItem('fresco_' + campo.id, campo.value); } catch(e){}
+        // The areas are remembered by this browser
+        [area1Input, area2Input].forEach((field) => {
+            try { field.value = localStorage.getItem('fresco_' + field.id) || ''; } catch(e){}
+            field.addEventListener('change', () => {
+                try { localStorage.setItem('fresco_' + field.id, field.value); } catch(e){}
             });
         });
 
-        // --- INIZIALIZZAZIONE GRAFICI ---
+        // --- CHARTS ---
         const ctxTemp = document.getElementById('tempChart').getContext('2d');
         const tempChart = new Chart(ctxTemp, {
             type: 'line',
@@ -520,13 +562,18 @@
             options: { responsive: true, scales: { y: { grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }, x: { ticks: { color: '#94a3b8' } } }, plugins: { title: { display: true, text: 'Net Cooling Power, at setpoint only (W/m²)', color: '#f8fafc' }, legend: { labels: { color: '#f8fafc' } } } }
         });
 
-        // --- CONNESSIONE SERIALE E LETTURA ---
+        // --- SERIAL CONNECTION AND READING ---
         btnConnect.addEventListener('click', async () => {
             if (port) {
-                // Senza questa pagina il setpoint meteo non si aggiorna piu'
-                if (sourceSelect.value !== 'local') await inviaComando("AUTO");
+                if (!sensorPanel.hidden) {
+                    sensorPanel.hidden = true;
+                    clearInterval(sensorTimer);
+                    await sendCommand("SCAN OFF");
+                }
+                // Without this page the weather setpoint is no longer updated
+                if (sourceSelect.value !== 'local') await sendCommand("AUTO");
                 if (reader) { try { await reader.cancel(); } catch(e){} }
-                // La porta si chiude solo dopo che il flusso di lettura e' terminato
+                // The port closes only after the reading stream has ended
                 try { await readableStreamClosed; } catch(e){}
                 try { if (port) await port.close(); } catch(e){}
                 if (port) setDisconnectedState();
@@ -538,9 +585,9 @@
                 return;
             }
             try {
-                const scelta = await navigator.serial.requestPort();
-                await scelta.open({ baudRate: 115200 });
-                port = scelta;
+                const chosenPort = await navigator.serial.requestPort();
+                await chosenPort.open({ baudRate: 115200 });
+                port = chosenPort;
                 setConnectedState();
                 readFromGateway(); 
             } catch (error) {
@@ -551,10 +598,10 @@
         async function readFromGateway() {
             const textDecoder = new TextDecoderStream();
             readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
-            readableStreamClosed.catch(() => {}); // l'errore viene gestito qui sotto
+            readableStreamClosed.catch(() => {}); // the error is handled below
             reader = textDecoder.readable.getReader();
-            const portaLetta = port;
-            let interrotta = false;
+            const readPort = port;
+            let interrupted = false;
             try {
                 while (true) {
                     const { value, done } = await reader.read();
@@ -566,27 +613,27 @@
                             const completeLine = inputBuffer.slice(0, lineEndIndex).trim();
                             inputBuffer = inputBuffer.slice(lineEndIndex + 1);
                             if (completeLine.length > 0) {
-                                elaboraStringaGateway(completeLine);
+                                processLine(completeLine);
                             }
                         }
                     }
                 }
             } catch (error) {
                 logToConsole("Stream reception error: " + error.message, "log-err");
-                interrotta = true;
+                interrupted = true;
             } finally {
                 reader.releaseLock();
             }
-            // Cavo scollegato: torna allo stato iniziale, cosi' ci si puo' ricollegare
-            if (interrotta && port === portaLetta) {
+            // Cable unplugged: back to the initial state, ready to reconnect
+            if (interrupted && port === readPort) {
                 port = null;
                 inputBuffer = "";
                 setDisconnectedState();
-                try { await portaLetta.close(); } catch(e){}
+                try { await readPort.close(); } catch(e){}
             }
         }
 
-        async function inviaComando(cmd) {
+        async function sendCommand(cmd) {
             if (!port || !port.writable) return;
             try {
                 const encoder = new TextEncoder();
@@ -599,24 +646,24 @@
             }
         }
 
-        btnPidOn.addEventListener('click', () => inviaComando("ON"));
-        btnPidOff.addEventListener('click', () => inviaComando("OFF"));
-        btnRadio.addEventListener('click', () => inviaComando("RADIO"));
-        btnAuto.addEventListener('click', () => { usaSorgenteLocale(); inviaComando("AUTO"); });
+        btnPidOn.addEventListener('click', () => { closeSensorSetup(false); sendCommand("ON"); });
+        btnPidOff.addEventListener('click', () => sendCommand("OFF"));
+        btnRadio.addEventListener('click', () => sendCommand("RADIO"));
+        btnAuto.addEventListener('click', () => { useLocalSource(); sendCommand("AUTO"); });
         btnSet.addEventListener('click', () => {
             const v = parseFloat(setpointInput.value);
             if (Number.isNaN(v) || v < -20 || v > 60) {
                 logToConsole("Setpoint must be between -20 and 60 °C.", "log-err");
                 return;
             }
-            usaSorgenteLocale();
-            inviaComando("SET " + v.toFixed(1));
+            useLocalSource();
+            sendCommand("SET " + v.toFixed(1));
         });
 
-        // --- MOTORE MEDIA MOBILE ---
+        // --- MOVING AVERAGE ---
         function getMovingAverage(array, newValue, windowSize) {
             if (newValue === null) {
-                array.length = 0;   // dopo un guasto la media riparte da zero
+                array.length = 0;   // after a fault the average starts again
                 return null;
             }
             array.push(newValue);
@@ -627,85 +674,86 @@
             return sum / array.length;
         }
 
-        // --- ELABORAZIONE DATI RICEVUTI ---
-        function elaboraStringaGateway(line) {
+        // --- RECEIVED DATA ---
+        function processLine(line) {
             if (line.startsWith("INFO:")) {
                 logToConsole(line, "log-out");
-                if (line === "INFO: CC1101 Connection Error") {
-                    // FRESCO-Core without radio module: data go out on USB
-                    currentRadioState = false;
-                    aggiornaVisualizzazioneStati(null, false);
-                } else if (line.includes("RADIO")) {
+                if (line === "INFO: Output: RADIO") {
                     currentRadioState = true;
-                    aggiornaVisualizzazioneStati(null, true);
-                } else if (line.includes("SERIALE") || line.includes("USB")) {
+                    showStatus(null, true);
+                } else if (line === "INFO: Output: USB" || line === "INFO: CC1101 connection error") {
+                    // Without the radio module the data go out on USB
                     currentRadioState = false;
-                    aggiornaVisualizzazioneStati(null, false);
-                } else if (line.includes("PID Attivato")) {
-                    aggiornaVisualizzazioneStati(true, null);
-                } else if (line.includes("PID Disattivato")) {
-                    aggiornaVisualizzazioneStati(false, null);
+                    showStatus(null, false);
+                } else if (line === "INFO: PID on") {
+                    showStatus(true, null);
+                } else if (line === "INFO: PID off" || line.startsWith("INFO: Sensor setup started")) {
+                    showStatus(false, null);
                 }
                 return;
             }
 
             const tokens = line.split(',');
-            // Sensore guasto (-127 oppure lux negativi): valore nullo, non entra in medie e grafici
-            const leggi = (testo) => {
-                const v = parseFloat(testo);
+            if (tokens[0] === "SENS") {
+                processSensorLine(tokens);
+                return;
+            }
+            // Faulty sensor (-127, or negative lux): null, left out of averages and charts
+            const readValue = (text) => {
+                const v = parseFloat(text);
                 return (Number.isNaN(v) || v === -127) ? null : v;
             };
 
             if (tokens[0] === "CTRL") {
                 if (tokens.length < 4) return;
-                controllo = { tamb: leggi(tokens[1]), setpoint: leggi(tokens[2]), auto: tokens[3] === "A", ora: Date.now() };
-                mostraControllo();
-                mostraMeteo();
+                control = { tamb: readValue(tokens[1]), setpoint: readValue(tokens[2]), auto: tokens[3] === "A", time: Date.now() };
+                showControl();
+                showWeather();
                 return;
             }
             if (tokens.length < 9) return; 
 
-            const adesso = new Date();
-            const timeStr = adesso.toLocaleTimeString();
-            const dateStr = adesso.toLocaleDateString();
+            const nowDate = new Date();
+            const timeStr = nowDate.toLocaleTimeString();
+            const dateStr = nowDate.toLocaleDateString();
 
-            // 1. LETTURA DATI GREZZI (RAW) SPEDITI DA ARDUINO
+            // 1. RAW DATA SENT BY THE ARDUINO
             const isPidActive = parseInt(tokens[0]) === 1;
-            const raw_t1 = leggi(tokens[1]);
-            const raw_t3 = leggi(tokens[2]);
-            const raw_p1 = leggi(tokens[3]);
-            const raw_t2 = leggi(tokens[4]);
-            const raw_t4 = leggi(tokens[5]);
-            const raw_p2 = leggi(tokens[6]);
-            const lux = leggi(tokens[7]);
+            const raw_t1 = readValue(tokens[1]);
+            const raw_t3 = readValue(tokens[2]);
+            const raw_p1 = readValue(tokens[3]);
+            const raw_t2 = readValue(tokens[4]);
+            const raw_t4 = readValue(tokens[5]);
+            const raw_p2 = readValue(tokens[6]);
+            const lux = readValue(tokens[7]);
             const raw_lux = (lux === null || lux < 0) ? null : lux;
-            const raw_tmlx = leggi(tokens[8]);
+            const raw_tmlx = readValue(tokens[8]);
 
             const irr_cal = parseFloat(irrCalInput.value) || 3.4;
             const raw_irradiance = raw_lux === null ? null : (raw_lux * 0.0079) * irr_cal;
 
-            // Ambiente, setpoint e potenza netta di raffreddamento
-            if (controllo && Date.now() - controllo.ora > CTRL_SCADENZA) {
-                controllo = null;
-                mostraControllo();
+            // Ambient, setpoint and net cooling power
+            if (control && Date.now() - control.time > CONTROL_TIMEOUT) {
+                control = null;
+                showControl();
             }
-            const raw_tamb = controllo ? controllo.tamb : null;
-            const setpoint = controllo ? controllo.setpoint : null;
-            const area1 = leggiArea(area1Input);
-            const area2 = leggiArea(area2Input);
-            const pc1 = calcolaPCool(isPidActive, raw_t3, setpoint, raw_p1, area1);
-            const pc2 = calcolaPCool(isPidActive, raw_t4, setpoint, raw_p2, area2);
+            const raw_tamb = control ? control.tamb : null;
+            const setpoint = control ? control.setpoint : null;
+            const area1 = readArea(area1Input);
+            const area2 = readArea(area2Input);
+            const pc1 = computePCool(isPidActive, raw_t3, setpoint, raw_p1, area1);
+            const pc2 = computePCool(isPidActive, raw_t4, setpoint, raw_p2, area2);
 
-            // 2. SALVATAGGIO DEI DATI PURI (RAW) NEL LOG CSV PER ANALISI SUCCESSIVE
+            // 2. RAW DATA SAVED IN THE CSV LOG
             csvDataLog.push([dateStr, timeStr, isPidActive?1:0, raw_t1, raw_t3, raw_p1, raw_t2, raw_t4, raw_p2, raw_lux, raw_tmlx, raw_irradiance === null ? null : raw_irradiance.toFixed(2),
-                raw_tamb, setpoint, controllo ? (controllo.auto ? "AUTO" : "MANUAL") : null, area1, area2,
-                pc1.valore === null ? null : pc1.valore.toFixed(2), pc2.valore === null ? null : pc2.valore.toFixed(2),
-                sorgenteAttiva(), valoreMeteo('station'),
-                meteo.station ? meteo.station.id : null, meteo.station ? new Date(meteo.station.ora).toISOString() : null,
-                meteo.station ? meteo.station.rh : null, meteo.station ? meteo.station.vento : null, valoreMeteo('model')]);
+                raw_tamb, setpoint, control ? (control.auto ? "AUTO" : "MANUAL") : null, area1, area2,
+                pc1.value === null ? null : pc1.value.toFixed(2), pc2.value === null ? null : pc2.value.toFixed(2),
+                activeSource(), weatherValue('station'),
+                weather.station ? weather.station.id : null, weather.station ? new Date(weather.station.time).toISOString() : null,
+                weather.station ? weather.station.rh : null, weather.station ? weather.station.wind : null, weatherValue('model')]);
             btnExport.disabled = false;
 
-            // 3. APPLICAZIONE MEDIA MOBILE IN BASE ALLA FINESTRA SCELTA DALL'UTENTE
+            // 3. MOVING AVERAGE OVER THE WINDOW CHOSEN BY THE USER
             let windowSize = parseInt(avgWindowInput.value) || 1;
             if (windowSize < 1) windowSize = 1;
 
@@ -720,77 +768,77 @@
 
             const avg_tamb = getMovingAverage(maBuffer.tamb, raw_tamb, windowSize);
 
-            // 4. AGGIORNAMENTO INTERFACCIA VISIVA (Usa i dati filtrati per evitare tremolii)
-            aggiornaVisualizzazioneStati(isPidActive, currentRadioState);
+            // 4. DISPLAY (filtered data, for steady numbers)
+            showStatus(isPidActive, currentRadioState);
 
-            const mostra = (v, decimali) => v === null ? "--" : v.toFixed(decimali);
-            document.getElementById('valT1').innerText = mostra(avg_t1, 1);
-            document.getElementById('valT2').innerText = mostra(avg_t2, 1);
-            document.getElementById('valT3').innerText = mostra(avg_t3, 1);
-            document.getElementById('valT4').innerText = mostra(avg_t4, 1);
-            document.getElementById('valP1').innerText = mostra(avg_p1, 2);
-            document.getElementById('valP2').innerText = mostra(avg_p2, 2);
-            document.getElementById('valMlx').innerText = mostra(avg_tmlx, 1);
-            document.getElementById('valIrr').innerText = mostra(avg_irr, 1);
+            const show = (v, decimals) => v === null ? "--" : v.toFixed(decimals);
+            document.getElementById('valT1').innerText = show(avg_t1, 1);
+            document.getElementById('valT2').innerText = show(avg_t2, 1);
+            document.getElementById('valT3').innerText = show(avg_t3, 1);
+            document.getElementById('valT4').innerText = show(avg_t4, 1);
+            document.getElementById('valP1').innerText = show(avg_p1, 2);
+            document.getElementById('valP2').innerText = show(avg_p2, 2);
+            document.getElementById('valMlx').innerText = show(avg_tmlx, 1);
+            document.getElementById('valIrr').innerText = show(avg_irr, 1);
 
-            document.getElementById('valPc1').innerText = mostra(pc1.valore, 1);
-            document.getElementById('valPc2').innerText = mostra(pc2.valore, 1);
-            document.getElementById('notePc1').innerText = pc1.nota;
-            document.getElementById('notePc2').innerText = pc2.nota;
+            document.getElementById('valPc1').innerText = show(pc1.value, 1);
+            document.getElementById('valPc2').innerText = show(pc2.value, 1);
+            document.getElementById('notePc1').innerText = pc1.note;
+            document.getElementById('notePc2').innerText = pc2.note;
 
-            // 5. AGGIORNAMENTO GRAFICI
-            updateChart(tempChart, timeStr, [avg_t1, avg_t2, avg_t3, avg_t4, avg_tamb, valoreMeteo('station'), valoreMeteo('model')]);
+            // 5. CHARTS
+            updateChart(tempChart, timeStr, [avg_t1, avg_t2, avg_t3, avg_t4, avg_tamb, weatherValue('station'), weatherValue('model')]);
             updateChart(powerChart, timeStr, [avg_p1, avg_p2]);
             updateChart(irradianceChart, timeStr, [avg_irr, avg_tmlx]);
-            updateChart(coolingChart, timeStr, [pc1.valore, pc2.valore]);
+            updateChart(coolingChart, timeStr, [pc1.value, pc2.value]);
         }
 
-        // --- SETPOINT E POTENZA DI RAFFREDDAMENTO ---
-        function leggiArea(campo) {
-            const v = parseFloat(campo.value);
+        // --- SETPOINT AND COOLING POWER ---
+        function readArea(field) {
+            const v = parseFloat(field.value);
             return v > 0 ? v : null;
         }
 
-        // A temperatura stabile la potenza del riscaldatore uguaglia il calore perso dal campione.
-        // Lontano dal setpoint il campione accumula o cede calore e il valore non sarebbe corretto.
-        function calcolaPCool(pidAttivo, temp, setpoint, potenza, area) {
-            if (!pidAttivo) return { valore: null, nota: "PID off" };
-            if (setpoint === null) return { valore: null, nota: "No setpoint" };
-            if (temp === null || potenza === null) return { valore: null, nota: "Sensor fault" };
-            if (area === null) return { valore: null, nota: "Enter the sample area" };
-            const scarto = temp - setpoint;
-            if (Math.abs(scarto) > TOLLERANZA_SETPOINT) {
-                return { valore: null, nota: scarto < 0 ? "Heating up to setpoint" : "Sample above setpoint" };
+        // At a steady temperature the heater power equals the heat lost by the sample.
+        // Away from the setpoint the sample stores or releases heat, and the value would be wrong.
+        function computePCool(pidOn, temp, setpoint, power, area) {
+            if (!pidOn) return { value: null, note: "PID off" };
+            if (setpoint === null) return { value: null, note: "No setpoint" };
+            if (temp === null || power === null) return { value: null, note: "Sensor fault" };
+            if (area === null) return { value: null, note: "Enter the sample area" };
+            const offset = temp - setpoint;
+            if (Math.abs(offset) > SETPOINT_TOLERANCE) {
+                return { value: null, note: offset < 0 ? "Heating up to setpoint" : "Sample above setpoint" };
             }
-            return { valore: potenza / (area * 1e-4), nota: "At setpoint" };
+            return { value: power / (area * 1e-4), note: "At setpoint" };
         }
 
-        function mostraControllo() {
-            const testo = (v) => v === null ? "--" : v.toFixed(1);
-            document.getElementById('valTamb').innerText = controllo ? testo(controllo.tamb) : "--";
-            document.getElementById('valSetpoint').innerText = controllo ? testo(controllo.setpoint) : "--";
-            document.getElementById('noteTamb').innerText = controllo && controllo.tamb === null ? "Sensor not found" : "";
-            let nota = "";
-            if (controllo) {
-                if (!controllo.auto) nota = sorgenteAttiva() === 'local' ? "Manual" : "From weather: " + sorgenteAttiva();
-                else if (controllo.setpoint === null) nota = "Auto: no ambient sensor, heaters off";
-                else nota = "Auto: follows ambient";
+        function showControl() {
+            const text = (v) => v === null ? "--" : v.toFixed(1);
+            document.getElementById('valTamb').innerText = control ? text(control.tamb) : "--";
+            document.getElementById('valSetpoint').innerText = control ? text(control.setpoint) : "--";
+            document.getElementById('noteTamb').innerText = control && control.tamb === null ? "Sensor not found" : "";
+            let note = "";
+            if (control) {
+                if (!control.auto) note = activeSource() === 'local' ? "Manual" : "From weather: " + activeSource();
+                else if (control.setpoint === null) note = "Auto: no ambient sensor, heaters off";
+                else note = "Auto: follows ambient";
             }
-            document.getElementById('noteSetpoint').innerText = nota;
+            document.getElementById('noteSetpoint').innerText = note;
         }
 
         // =====================================================================
-        // RIFERIMENTO METEO
+        // WEATHER REFERENCE
         // =====================================================================
-        const URL_STAZIONI = 'https://mesonet.agron.iastate.edu/api/1/currents.json';
-        const URL_METEO = 'https://api.open-meteo.com/v1/';
-        const URL_LUOGHI = 'https://geocoding-api.open-meteo.com/v1/search';
+        const STATIONS_URL = 'https://mesonet.agron.iastate.edu/api/1/currents.json';
+        const WEATHER_URL = 'https://api.open-meteo.com/v1/';
+        const PLACES_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 
-        const AGGIORNA_METEO = 10 * 60000;   // ms fra due richieste ai servizi
-        const PASSO_SETPOINT = 60000;        // ms fra due correzioni del setpoint
-        const RAMPA = 0.2;                   // gradi C al massimo per ogni correzione: niente salti di 1 grado
-        const ETA_MAX = { station: 90 * 60000, model: 45 * 60000 };   // oltre, il dato e' vecchio
-        const NOMI = { station: 'weather station', model: 'Open-Meteo model' };
+        const WEATHER_INTERVAL = 10 * 60000;   // ms between two requests to the services
+        const SETPOINT_INTERVAL = 60000;        // ms between two setpoint adjustments
+        const RAMP = 0.2;                   // degrees C at most per adjustment: no 1-degree jumps
+        const MAX_AGE = { station: 90 * 60000, model: 45 * 60000 };   // after this, the data are too old
+        const SOURCE_NAMES = { station: 'weather station', model: 'Open-Meteo model' };
 
         const $ = (id) => document.getElementById(id);
         const sourceSelect = $('sourceSelect');
@@ -798,63 +846,63 @@
         const placeSelect = $('placeSelect');
         const altCheck = $('altCheck');
 
-        const meteo = { station: null, model: null };   // { temp, ora, ... }
-        let stazioni = [];
-        let luoghi = [];
-        let quotaSito = null;
-        let quotaStazione = null;
-        let ultimoSetpointMeteo = null;
-        let attesaScaduta = false;      // passati ad AUTO perche' il dato meteo e' vecchio
-        let richiesta = 0;              // scarta le risposte arrivate dopo un cambio di stazione o luogo
+        const weather = { station: null, model: null };   // { temp, ora, ... }
+        let stations = [];
+        let places = [];
+        let siteAltitude = null;
+        let stationAltitude = null;
+        let lastWeatherSetpoint = null;
+        let weatherLost = false;      // switched to AUTO because the weather data are too old
+        let requestId = 0;              // drops the answers that arrive after a change of station or place
 
-        async function leggiJson(url) {
-            const risposta = await fetch(url);
-            if (!risposta.ok) throw new Error('HTTP ' + risposta.status);
-            return risposta.json();
+        async function fetchJson(url) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
         }
 
-        function posizione() {
+        function sitePosition() {
             const lat = parseFloat($('latInput').value);
             const lon = parseFloat($('lonInput').value);
             return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
         }
 
-        function distanzaKm(a, b) {
+        function distanceKm(a, b) {
             const r = Math.PI / 180;
             const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 +
                 Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lon - a.lon) * r / 2) ** 2;
             return 12742 * Math.asin(Math.sqrt(h));
         }
 
-        // --- Luogo ---
-        $('btnSearch').addEventListener('click', cercaLuogo);
-        $('placeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') cercaLuogo(); });
+        // --- Place ---
+        $('btnSearch').addEventListener('click', searchPlace);
+        $('placeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchPlace(); });
 
-        async function cercaLuogo() {
-            const nome = $('placeInput').value.trim();
-            if (!nome) return;
+        async function searchPlace() {
+            const name = $('placeInput').value.trim();
+            if (!name) return;
             try {
-                const dati = await leggiJson(URL_LUOGHI + '?count=8&language=en&name=' + encodeURIComponent(nome));
-                luoghi = dati.results || [];
-                if (!luoghi.length) {
-                    logToConsole("Place not found: " + nome, "log-err");
+                const data = await fetchJson(PLACES_URL + '?count=8&language=en&name=' + encodeURIComponent(name));
+                places = data.results || [];
+                if (!places.length) {
+                    logToConsole("Place not found: " + name, "log-err");
                     return;
                 }
-                placeSelect.replaceChildren(...luoghi.map((l, i) => new Option([l.name, l.admin1, l.country_code].filter(Boolean).join(', '), i)));
-                placeSelect.hidden = luoghi.length < 2;
-                scegliLuogo(0);
+                placeSelect.replaceChildren(...places.map((l, i) => new Option([l.name, l.admin1, l.country_code].filter(Boolean).join(', '), i)));
+                placeSelect.hidden = places.length < 2;
+                choosePlace(0);
             } catch (error) {
                 logToConsole("Place search failed: " + error.message, "log-err");
             }
         }
-        placeSelect.addEventListener('change', () => scegliLuogo(placeSelect.value));
+        placeSelect.addEventListener('change', () => choosePlace(placeSelect.value));
 
-        function scegliLuogo(i) {
-            const l = luoghi[i];
+        function choosePlace(i) {
+            const l = places[i];
             $('latInput').value = l.latitude.toFixed(4);
             $('lonInput').value = l.longitude.toFixed(4);
             $('countryInput').value = l.country_code || '';
-            cercaStazioni();
+            searchStations();
         }
 
         $('btnLocate').addEventListener('click', () => {
@@ -865,252 +913,406 @@
             navigator.geolocation.getCurrentPosition((p) => {
                 $('latInput').value = p.coords.latitude.toFixed(4);
                 $('lonInput').value = p.coords.longitude.toFixed(4);
-                if ($('countryInput').value) cercaStazioni();
+                if ($('countryInput').value) searchStations();
                 else {
                     logToConsole("Position found. Enter the country code and press Find stations.", "log-out");
-                    azzeraMeteo();
-                    aggiornaModello();
+                    clearWeather();
+                    updateModel();
                 }
             }, (e) => logToConsole("Position not available: " + e.message, "log-err"));
         });
 
-        // --- Stazioni ---
-        $('btnStations').addEventListener('click', () => cercaStazioni());
+        // --- Stations ---
+        $('btnStations').addEventListener('click', () => searchStations());
 
-        function azzeraMeteo() {
-            richiesta++;
-            meteo.station = null;
-            meteo.model = null;
-            quotaSito = null;
-            quotaStazione = null;
-            stazioni = [];
+        function clearWeather() {
+            requestId++;
+            weather.station = null;
+            weather.model = null;
+            siteAltitude = null;
+            stationAltitude = null;
+            stations = [];
             stationSelect.replaceChildren(new Option('None yet', ''));
-            mostraMeteo();
+            showWeather();
         }
 
-        async function cercaStazioni(preferita) {
-            const qui = posizione();
-            const paese = $('countryInput').value.trim().toUpperCase();
-            if (!qui || !/^[A-Z]{2}$/.test(paese)) {
+        async function searchStations(preferred) {
+            const site = sitePosition();
+            const country = $('countryInput').value.trim().toUpperCase();
+            if (!site || !/^[A-Z]{2}$/.test(country)) {
                 logToConsole("Enter latitude, longitude and the two-letter country code.", "log-err");
                 return;
             }
-            azzeraMeteo();
-            aggiornaModello();
-            salva();
-            const id = richiesta;
+            clearWeather();
+            updateModel();
+            saveSettings();
+            const id = requestId;
             try {
-                const dati = await leggiJson(URL_STAZIONI + '?networkclass=ASOS&country=' + paese);
-                if (id !== richiesta) return;
-                stazioni = dati.data
-                    .filter((d) => d.tmpf !== null && d.lat !== null && d.lon !== null && Date.now() - Date.parse(d.utc_valid) < ETA_MAX.station)
-                    .map((d) => ({ id: d.station, nome: d.name, lat: d.lat, lon: d.lon, km: distanzaKm(qui, d) }))
+                const data = await fetchJson(STATIONS_URL + '?networkclass=ASOS&country=' + country);
+                if (id !== requestId) return;
+                stations = data.data
+                    .filter((d) => d.tmpf !== null && d.lat !== null && d.lon !== null && Date.now() - Date.parse(d.utc_valid) < MAX_AGE.station)
+                    .map((d) => ({ id: d.station, name: d.name, lat: d.lat, lon: d.lon, km: distanceKm(site, d) }))
                     .sort((a, b) => a.km - b.km)
                     .slice(0, 10);
-                if (!stazioni.length) {
-                    logToConsole("No station with recent data in " + paese + ". The model is still available.", "log-err");
+                if (!stations.length) {
+                    logToConsole("No station with recent data in " + country + ". The model is still available.", "log-err");
                     return;
                 }
-                stationSelect.replaceChildren(...stazioni.map((d) => new Option(d.id + ' - ' + d.nome + ' (' + d.km.toFixed(0) + ' km)', d.id)));
-                if (typeof preferita === 'string' && stazioni.some((d) => d.id === preferita)) stationSelect.value = preferita;
-                await cambiaStazione();
+                stationSelect.replaceChildren(...stations.map((d) => new Option(d.id + ' - ' + d.name + ' (' + d.km.toFixed(0) + ' km)', d.id)));
+                if (typeof preferred === 'string' && stations.some((d) => d.id === preferred)) stationSelect.value = preferred;
+                await changeStation();
             } catch (error) {
                 logToConsole("Station search failed: " + error.message, "log-err");
             }
         }
-        stationSelect.addEventListener('change', cambiaStazione);
+        stationSelect.addEventListener('change', changeStation);
 
-        async function cambiaStazione() {
-            richiesta++;
-            meteo.station = null;
-            quotaStazione = null;
-            mostraMeteo();
-            salva();
-            await Promise.all([aggiornaStazione(), aggiornaQuote()]);
+        async function changeStation() {
+            requestId++;
+            weather.station = null;
+            stationAltitude = null;
+            showWeather();
+            saveSettings();
+            await Promise.all([updateStation(), updateAltitudes()]);
         }
 
-        async function aggiornaStazione() {
-            const scelta = stationSelect.value;
-            if (!scelta) return;
-            const id = richiesta;
+        async function updateStation() {
+            const chosenPort = stationSelect.value;
+            if (!chosenPort) return;
+            const id = requestId;
             try {
-                const dati = await leggiJson(URL_STAZIONI + '?station=' + encodeURIComponent(scelta));
-                if (id !== richiesta) return;
-                const d = dati.data.find((x) => x.tmpf !== null && String(x.network).endsWith('ASOS'));
-                if (!d) throw new Error('no temperature from ' + scelta);
-                meteo.station = {
-                    id: d.station, temp: Math.round((d.tmpf - 32) / 1.8 * 10) / 10, ora: Date.parse(d.utc_valid),
+                const data = await fetchJson(STATIONS_URL + '?station=' + encodeURIComponent(chosenPort));
+                if (id !== requestId) return;
+                const d = data.data.find((x) => x.tmpf !== null && String(x.network).endsWith('ASOS'));
+                if (!d) throw new Error('no temperature from ' + chosenPort);
+                weather.station = {
+                    id: d.station, temp: Math.round((d.tmpf - 32) / 1.8 * 10) / 10, time: Date.parse(d.utc_valid),
                     rh: d.relh === null ? null : Math.round(d.relh),
-                    vento: d.sknt === null ? null : Math.round(d.sknt * 5.144) / 10
+                    wind: d.sknt === null ? null : Math.round(d.sknt * 5.144) / 10
                 };
             } catch (error) {
                 logToConsole("Station data not available: " + error.message, "log-err");
             }
-            mostraMeteo();
-            regolaSetpoint();
+            showWeather();
+            adjustSetpoint();
         }
 
-        async function aggiornaQuote() {
-            const qui = posizione();
-            const st = stazioni.find((d) => d.id === stationSelect.value);
-            if (!qui || !st) return;
-            const id = richiesta;
+        async function updateAltitudes() {
+            const site = sitePosition();
+            const st = stations.find((d) => d.id === stationSelect.value);
+            if (!site || !st) return;
+            const id = requestId;
             try {
-                const dati = await leggiJson(URL_METEO + `elevation?latitude=${qui.lat},${st.lat}&longitude=${qui.lon},${st.lon}`);
-                if (id !== richiesta) return;
-                [quotaSito, quotaStazione] = dati.elevation;
+                const data = await fetchJson(WEATHER_URL + `elevation?latitude=${site.lat},${st.lat}&longitude=${site.lon},${st.lon}`);
+                if (id !== requestId) return;
+                [siteAltitude, stationAltitude] = data.elevation;
             } catch (error) {
                 logToConsole("Altitude not available: " + error.message, "log-err");
             }
-            mostraMeteo();
+            showWeather();
         }
 
-        // --- Modello ---
-        async function aggiornaModello() {
-            const qui = posizione();
-            if (!qui) return;
+        // --- Model ---
+        async function updateModel() {
+            const site = sitePosition();
+            if (!site) return;
             try {
-                const dati = await leggiJson(URL_METEO + `forecast?latitude=${qui.lat}&longitude=${qui.lon}&current=temperature_2m&timeformat=unixtime`);
-                const ora = posizione();
-                if (!ora || ora.lat !== qui.lat || ora.lon !== qui.lon) return;
-                meteo.model = { temp: dati.current.temperature_2m, ora: dati.current.time * 1000 };
+                const data = await fetchJson(WEATHER_URL + `forecast?latitude=${site.lat}&longitude=${site.lon}&current=temperature_2m&timeformat=unixtime`);
+                const time = sitePosition();
+                if (!time || time.lat !== site.lat || time.lon !== site.lon) return;
+                weather.model = { temp: data.current.temperature_2m, time: data.current.time * 1000 };
             } catch (error) {
                 logToConsole("Open-Meteo not available: " + error.message, "log-err");
             }
-            mostraMeteo();
-            regolaSetpoint();
+            showWeather();
+            adjustSetpoint();
         }
 
-        // --- Valori ---
-        function correzioneQuota() {
-            return altCheck.checked && quotaSito !== null && quotaStazione !== null ? (quotaStazione - quotaSito) * 0.0065 : 0;
+        // --- Values ---
+        function altitudeCorrection() {
+            return altCheck.checked && siteAltitude !== null && stationAltitude !== null ? (stationAltitude - siteAltitude) * 0.0065 : 0;
         }
 
-        // Temperatura di riferimento, null se manca o e' vecchia
-        function valoreMeteo(quale) {
-            const m = meteo[quale];
-            if (!m || typeof m.temp !== 'number' || Date.now() - m.ora > ETA_MAX[quale]) return null;
-            const v = quale === 'station' ? m.temp + correzioneQuota() : m.temp;
+        // Reference temperature, null if missing or too old
+        function weatherValue(which) {
+            const m = weather[which];
+            if (!m || typeof m.temp !== 'number' || Date.now() - m.time > MAX_AGE[which]) return null;
+            const v = which === 'station' ? m.temp + altitudeCorrection() : m.temp;
             return Math.round(v * 100) / 100;
         }
 
-        function mostraMeteo() {
-            const testo = (v) => v === null ? "--" : v.toFixed(1);
-            const minuti = (m) => Math.max(0, Math.round((Date.now() - m.ora) / 60000)) + " min ago";
-            const st = valoreMeteo('station');
-            const mod = valoreMeteo('model');
-            const loc = controllo ? controllo.tamb : null;
-            const differenza = (rif) => {
-                if (loc === null || rif === null) return "--";
-                const d = loc - rif;
+        function showWeather() {
+            const text = (v) => v === null ? "--" : v.toFixed(1);
+            const minutesAgo = (m) => Math.max(0, Math.round((Date.now() - m.time) / 60000)) + " min ago";
+            const st = weatherValue('station');
+            const mod = weatherValue('model');
+            const loc = control ? control.tamb : null;
+            const difference = (ref) => {
+                if (loc === null || ref === null) return "--";
+                const d = loc - ref;
                 return (d > 0 ? "+" : "") + d.toFixed(1);
             };
-            $('valStation').innerText = testo(st);
-            $('valModel').innerText = testo(mod);
-            $('valBias').innerText = differenza(st);
-            $('valBiasModel').innerText = differenza(mod);
+            $('valStation').innerText = text(st);
+            $('valModel').innerText = text(mod);
+            $('valBias').innerText = difference(st);
+            $('valBiasModel').innerText = difference(mod);
             $('noteBias').innerText = loc === null ? "Needs the local ambient sensor" : "";
 
-            let nota = "";
-            if (meteo.station) {
-                nota = "Measured " + minuti(meteo.station);
-                if (st === null) nota += ": too old";
-                if (meteo.station.rh !== null) nota += ", RH " + meteo.station.rh + "%";
-                if (meteo.station.vento !== null) nota += ", wind " + meteo.station.vento.toFixed(1) + " m/s";
-                if (quotaSito !== null && quotaStazione !== null) nota += ". Altitude: station " + quotaStazione + " m, site " + quotaSito + " m";
+            let note = "";
+            if (weather.station) {
+                note = "Measured " + minutesAgo(weather.station);
+                if (st === null) note += ": too old";
+                if (weather.station.rh !== null) note += ", RH " + weather.station.rh + "%";
+                if (weather.station.wind !== null) note += ", wind " + weather.station.wind.toFixed(1) + " m/s";
+                if (siteAltitude !== null && stationAltitude !== null) note += ". Altitude: station " + stationAltitude + " m, site " + siteAltitude + " m";
             }
-            $('noteStation').innerText = nota;
-            $('noteModel').innerText = meteo.model ? "Value for " + minuti(meteo.model) + (mod === null ? ": too old" : "") : "";
+            $('noteStation').innerText = note;
+            $('noteModel').innerText = weather.model ? "Value for " + minutesAgo(weather.model) + (mod === null ? ": too old" : "") : "";
         }
 
-        // --- Setpoint dal meteo ---
-        function sorgenteAttiva() {
-            return sourceSelect.value === 'local' || attesaScaduta ? 'local' : sourceSelect.value;
+        // --- Setpoint from the weather ---
+        function activeSource() {
+            return sourceSelect.value === 'local' || weatherLost ? 'local' : sourceSelect.value;
         }
 
-        function notaSorgente(testo) { $('noteSource').innerText = testo; }
+        function sourceNote(text) { $('noteSource').innerText = text; }
 
-        function usaSorgenteLocale() {
+        function useLocalSource() {
             sourceSelect.value = 'local';
-            attesaScaduta = false;
-            ultimoSetpointMeteo = null;
-            notaSorgente("");
+            weatherLost = false;
+            lastWeatherSetpoint = null;
+            sourceNote("");
         }
 
         sourceSelect.addEventListener('change', () => {
-            attesaScaduta = false;
-            ultimoSetpointMeteo = null;
+            weatherLost = false;
+            lastWeatherSetpoint = null;
             if (sourceSelect.value === 'local') {
-                notaSorgente("");
-                inviaComando("AUTO");
-            } else regolaSetpoint();
+                sourceNote("");
+                sendCommand("AUTO");
+            } else adjustSetpoint();
         });
-        altCheck.addEventListener('change', () => { salva(); mostraMeteo(); });
+        altCheck.addEventListener('change', () => { saveSettings(); showWeather(); });
 
-        let ultimaRegolazione = 0;
-        function regolaSetpoint() {
-            const quale = sourceSelect.value;
-            if (quale === 'local') return;
+        let lastAdjustment = 0;
+        function adjustSetpoint() {
+            const which = sourceSelect.value;
+            if (which === 'local') return;
             if (!port) {
-                notaSorgente("Connect the gateway to send the setpoint.");
+                sourceNote("Connect the gateway to send the setpoint.");
                 return;
             }
-            const obiettivo = valoreMeteo(quale);
-            if (obiettivo === null || obiettivo < -20 || obiettivo > 60) {
-                if (!attesaScaduta) {
-                    attesaScaduta = true;
-                    ultimoSetpointMeteo = null;
-                    inviaComando("AUTO");
-                    logToConsole("No recent data from the " + NOMI[quale] + ": back to the local sensor.", "log-err");
+            const target = weatherValue(which);
+            if (target === null || target < -20 || target > 60) {
+                if (!weatherLost) {
+                    weatherLost = true;
+                    lastWeatherSetpoint = null;
+                    sendCommand("AUTO");
+                    logToConsole("No recent data from the " + SOURCE_NAMES[which] + ": back to the local sensor.", "log-err");
                 }
-                notaSorgente("No recent data from the " + NOMI[quale] + ". Using the local sensor until it returns.");
+                sourceNote("No recent data from the " + SOURCE_NAMES[which] + ". Using the local sensor until it returns.");
                 return;
             }
-            attesaScaduta = false;
-            if (ultimoSetpointMeteo !== null && Date.now() - ultimaRegolazione < PASSO_SETPOINT - 1000) return;
+            weatherLost = false;
+            if (lastWeatherSetpoint !== null && Date.now() - lastAdjustment < SETPOINT_INTERVAL - 1000) return;
 
-            // Il primo valore va diretto, i successivi gradualmente
-            let nuovo = obiettivo;
-            if (ultimoSetpointMeteo !== null) {
-                nuovo = ultimoSetpointMeteo + Math.max(-RAMPA, Math.min(RAMPA, obiettivo - ultimoSetpointMeteo));
+            // The first value goes straight, the next ones gradually
+            let next = target;
+            if (lastWeatherSetpoint !== null) {
+                next = lastWeatherSetpoint + Math.max(-RAMP, Math.min(RAMP, target - lastWeatherSetpoint));
             }
-            nuovo = Math.round(nuovo * 100) / 100;
-            ultimaRegolazione = Date.now();
-            // Ripete l'invio se il pacchetto radio si e' perso
-            const applicato = controllo && !controllo.auto && controllo.setpoint !== null && Math.abs(controllo.setpoint - nuovo) < 0.02;
-            ultimoSetpointMeteo = nuovo;
-            if (!applicato) inviaComando("SET " + nuovo.toFixed(2));
-            notaSorgente("Setpoint follows the " + NOMI[quale] + ": " + nuovo.toFixed(1) + " °C" +
-                (Math.abs(obiettivo - nuovo) > 0.01 ? ", moving to " + obiettivo.toFixed(1) + " °C" : "") +
+            next = Math.round(next * 100) / 100;
+            lastAdjustment = Date.now();
+            // Sends again if the radio packet was lost
+            const applied = control && !control.auto && control.setpoint !== null && Math.abs(control.setpoint - next) < 0.02;
+            lastWeatherSetpoint = next;
+            if (!applied) sendCommand("SET " + next.toFixed(2));
+            sourceNote("Setpoint follows the " + SOURCE_NAMES[which] + ": " + next.toFixed(1) + " °C" +
+                (Math.abs(target - next) > 0.01 ? ", moving to " + target.toFixed(1) + " °C" : "") +
                 ". Keep this page open: if it closes, the unit holds the last value.");
         }
 
-        // --- Impostazioni memorizzate in questo browser ---
-        function salva() {
+        // --- Settings remembered by this browser ---
+        function saveSettings() {
             try {
                 localStorage.setItem('fresco_meteo', JSON.stringify({
-                    luogo: $('placeInput').value, lat: $('latInput').value, lon: $('lonInput').value,
-                    paese: $('countryInput').value, stazione: stationSelect.value, quota: altCheck.checked
+                    place: $('placeInput').value, lat: $('latInput').value, lon: $('lonInput').value,
+                    country: $('countryInput').value, station: stationSelect.value, altitude: altCheck.checked
                 }));
             } catch(e){}
         }
-        (function ripristina() {
+        (function restoreSettings() {
             let m = null;
             try { m = JSON.parse(localStorage.getItem('fresco_meteo')); } catch(e){}
             if (!m) return;
-            $('placeInput').value = m.luogo || '';
+            $('placeInput').value = m.place || '';
             $('latInput').value = m.lat || '';
             $('lonInput').value = m.lon || '';
-            $('countryInput').value = m.paese || '';
-            altCheck.checked = !!m.quota;
-            if (posizione() && m.paese) cercaStazioni(m.stazione);
+            $('countryInput').value = m.country || '';
+            altCheck.checked = !!m.altitude;
+            if (sitePosition() && m.country) searchStations(m.station);
         })();
 
-        setInterval(() => { aggiornaStazione(); aggiornaModello(); }, AGGIORNA_METEO);
-        setInterval(() => { mostraMeteo(); regolaSetpoint(); }, PASSO_SETPOINT);
+        setInterval(() => { updateStation(); updateModel(); }, WEATHER_INTERVAL);
+        setInterval(() => { showWeather(); adjustSetpoint(); }, SETPOINT_INTERVAL);
 
-        // --- FUNZIONI DI SERVIZIO E GRAFICA ---
-        function aggiornaVisualizzazioneStati(pidState, radioState) {
+        // =====================================================================
+        // SENSOR SETUP: gives a role (T1, T2...) to each DS18B20
+        // =====================================================================
+        const ROLES = {
+            T1: "T1 - material 1, free", T3: "T3 - material 1, heated",
+            T2: "T2 - material 2, free", T4: "T4 - material 2, heated", TA: "Ambient"
+        };
+        const WARMING = 1.0;            // degrees C above the starting value: the sensor in the fingers
+        const SENSOR_TIMEOUT = 15000;   // ms without news: the sensor is no longer there
+        const ROLE_RETRY = 5000;        // ms before sending again a role that got lost
+
+        const sensorPanel = document.getElementById('sensorPanel');
+        const sensorRows = document.getElementById('sensorRows');
+        const sensorNote = document.getElementById('sensorNote');
+        const foundSensors = new Map();   // address -> { temp, start, role, seen, row, ... }
+        let sensorTimer = null;
+        let setupStart = 0;
+        let lastSensorLine = 0;
+        let emptyBus = false;
+        let pendingRole = null;           // { address, role, tries, sent }
+
+        btnSensors.addEventListener('click', () => sensorPanel.hidden ? openSensorSetup() : closeSensorSetup(true));
+        document.getElementById('btnSensorsClose').addEventListener('click', () => closeSensorSetup(true));
+
+        function openSensorSetup() {
+            foundSensors.clear();
+            sensorRows.replaceChildren();
+            pendingRole = null;
+            emptyBus = false;
+            lastSensorLine = 0;
+            setupStart = Date.now();
+            sensorPanel.hidden = false;
+            sensorNote.innerText = "Searching for sensors...";
+            sendCommand("SCAN");
+            clearInterval(sensorTimer);
+            sensorTimer = setInterval(checkSensorSetup, 1000);
+        }
+
+        function closeSensorSetup(tellUnit) {
+            if (sensorPanel.hidden) return;
+            sensorPanel.hidden = true;
+            clearInterval(sensorTimer);
+            if (tellUnit) sendCommand("SCAN OFF");
+        }
+
+        // SENS,NUMBER,TOTAL,ADDRESS,ROLE,TEMPERATURE
+        function processSensorLine(tokens) {
+            if (sensorPanel.hidden || tokens.length < 6) return;
+            lastSensorLine = Date.now();
+            emptyBus = parseInt(tokens[2]) === 0;
+            if (emptyBus) return showSensorNote();
+
+            const [address, role] = [tokens[3], tokens[4]];
+            const value = parseFloat(tokens[5]);
+            const temp = Number.isNaN(value) || value === -127 ? null : value;
+            let s = foundSensors.get(address);
+            if (!s) {
+                s = { start: temp };
+                foundSensors.set(address, s);
+                addSensorRow(address, s);
+            }
+            if (s.start === null) s.start = temp;
+            s.temp = temp;
+            s.role = role;
+            s.seen = Date.now();
+            // The lowest value seen is the reference, so that a sensor cooling down can be used again
+            if (temp !== null && temp < s.start) s.start = temp;
+
+            if (pendingRole && pendingRole.address === address && pendingRole.role === role) {
+                logToConsole("Sensor " + address.slice(-6) + ": " + (ROLES[role] || "no role"), "log-out");
+                pendingRole = null;
+                foundSensors.forEach((x) => { x.start = x.temp; });
+            }
+            showSensors();
+        }
+
+        function addSensorRow(address, s) {
+            s.row = document.createElement('tr');
+            const cells = [0, 1, 2, 3].map(() => s.row.appendChild(document.createElement('td')));
+            cells[0].innerText = "..." + address.slice(-6);
+            cells[0].title = address;
+            cells[1].className = cells[2].className = "num";
+            [, s.tempCell, s.changeCell] = cells;
+            s.select = document.createElement('select');
+            s.select.setAttribute('aria-label', "Role of sensor " + address.slice(-6));
+            s.select.append(new Option("Not used", "-"), ...Object.entries(ROLES).map(([k, v]) => new Option(v, k)));
+            s.select.addEventListener('change', () => {
+                const role = s.select.value;
+                pendingRole = { address, role, tries: 0, sent: 0, old: s.role };
+                sendRole();
+            });
+            cells[3].append(s.select);
+            sensorRows.append(s.row);
+        }
+
+        function sendRole() {
+            pendingRole.tries++;
+            pendingRole.sent = Date.now();
+            const { address, role, old } = pendingRole;
+            // "Not used": frees the role that the sensor had
+            sendCommand(role === "-" ? "MAP " + old + " NONE" : "MAP " + role + " " + address);
+            showSensorNote();
+        }
+
+        function showSensors() {
+            // Only the sensor that rises most is marked: the others may warm up a little nearby
+            let hottest = null;
+            foundSensors.forEach((s) => {
+                s.change = s.temp === null || s.start === null ? null : s.temp - s.start;
+                if (s.change !== null && s.change >= WARMING && (!hottest || s.change > hottest.change)) hottest = s;
+            });
+            foundSensors.forEach((s, address) => {
+                s.tempCell.innerText = s.temp === null ? "--" : s.temp.toFixed(1) + " °C";
+                s.changeCell.innerText = s.change === null ? "--" : "+" + s.change.toFixed(1) + " °C";
+                s.row.className = s === hottest ? "warming" : "";
+                const waiting = pendingRole && pendingRole.address === address;
+                if (!waiting && document.activeElement !== s.select) s.select.value = s.role;
+            });
+            showSensorNote();
+        }
+
+        function showSensorNote() {
+            if (emptyBus) sensorNote.innerText = "No DS18B20 found. Check the wiring on port D3, then open the setup again.";
+            else if (pendingRole) sensorNote.innerText = "Saving...";
+            else if (foundSensors.size) {
+                const used = [...foundSensors.values()].map((s) => s.role);
+                const missing = Object.keys(ROLES).filter((r) => !used.includes(r));
+                sensorNote.innerText = missing.length
+                    ? "Still without a sensor: " + missing.map((r) => r === "TA" ? "Ambient (not needed with a DHT22)" : r).join(", ") + "."
+                    : "All the roles have a sensor.";
+            }
+        }
+
+        function checkSensorSetup() {
+            const now = Date.now();
+            foundSensors.forEach((s, address) => {
+                if (now - s.seen > SENSOR_TIMEOUT) {
+                    s.row.remove();
+                    foundSensors.delete(address);
+                }
+            });
+            if (pendingRole && now - pendingRole.sent > ROLE_RETRY) {
+                if (pendingRole.tries < 3) return sendRole();
+                logToConsole("The role was not saved. Try again.", "log-err");
+                pendingRole = null;
+                showSensors();
+            }
+            if (now - Math.max(lastSensorLine, setupStart) > SENSOR_TIMEOUT) {
+                sensorNote.innerText = "No answer from the unit. Check that it is on, in range and running the latest firmware.";
+                setupStart = now;
+                sendCommand("SCAN");
+            }
+        }
+
+        // --- HELPERS ---
+        function showStatus(pidState, radioState) {
             if (pidState !== null) {
                 const txtPid = document.getElementById('txtPid');
                 const ledPid = document.getElementById('ledPid');
@@ -1152,7 +1354,7 @@
             chart.update('none'); 
         }
 
-        // SALVA IL CSV (Conterrà sempre i dati fisici non alterati dalla media!)
+        // CSV EXPORT (always the raw data, never the averages)
         btnExport.addEventListener('click', () => {
             let csvContent = "data:text/csv;charset=utf-8,Date,Time,PID_Active,T1_RAW,T3_RAW,Power1_RAW,T2_RAW,T4_RAW,Power2_RAW,Lux_RAW,T_MLX_RAW,Irradiance_W_m2_RAW,T_amb,Setpoint,Setpoint_Mode,Area1_cm2,Area2_cm2,PCool1_W_m2,PCool2_W_m2,Setpoint_Source,T_station,Station,Station_time_UTC,Station_RH,Station_wind_m_s,T_model\n";
             csvDataLog.forEach(row => { csvContent += row.join(",") + "\n"; });
@@ -1174,12 +1376,13 @@
             btnPidOff.disabled = false;
             btnRadio.disabled = false;
             btnAuto.disabled = false;
-            ultimoSetpointMeteo = null;
-            setTimeout(regolaSetpoint, 1500);   // l'ESP32 si riavvia all'apertura della porta
+            btnSensors.disabled = false;
+            lastWeatherSetpoint = null;
+            setTimeout(adjustSetpoint, 1500);   // the ESP32 restarts when the port opens
             btnSet.disabled = false;
             // FRESCO-Core starts in RADIO mode
             currentRadioState = true;
-            aggiornaVisualizzazioneStati(null, true);
+            showStatus(null, true);
             logToConsole("Serial connection established at 115200 baud.", "log-out");
         }
 
@@ -1192,9 +1395,11 @@
             btnPidOff.disabled = true;
             btnRadio.disabled = true;
             btnAuto.disabled = true;
+            btnSensors.disabled = true;
+            closeSensorSetup(false);
             btnSet.disabled = true;
-            controllo = null;
-            mostraControllo();
+            control = null;
+            showControl();
             document.getElementById('txtPid').innerText = "---";
             document.getElementById('txtLink').innerText = "---";
             document.getElementById('ledPid').className = "led-indicator";
