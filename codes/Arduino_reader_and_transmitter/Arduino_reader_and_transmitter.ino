@@ -5,8 +5,25 @@
     PID,T1,T3,P1,T2,T4,P2,LUX,TMLX
   Sensore guasto: -127.00 per le temperature, -1.0 per i lux.
 
-  Comandi (via radio o USB): ON, OFF, RADIO
+  Riga di controllo (subito prima della telemetria e dopo ogni cambio di setpoint):
+    CTRL,TAMB,SETPOINT,MODO     MODO: A = automatico, M = manuale
+  Valori non disponibili: -127.00.
+
+  Comandi (via radio o USB):
+    ON, OFF     PID acceso / spento
+    AUTO        setpoint = temperatura ambiente (all'accensione)
+    SET 25.5    setpoint manuale in gradi C
+    RADIO       cambia l'uscita dei dati fra radio e USB
+
+  Sensore ambiente: un quinto DS18B20 sullo stesso bus, riconosciuto da solo
+  all'accensione, oppure un DHT22 (vedi TAMB_CON_DHT22).
 */
+
+// 0 = quinto DS18B20 (pin 3); 1 = DHT22 (richiede la libreria "DHT sensor library" di Adafruit)
+#ifndef TAMB_CON_DHT22
+#define TAMB_CON_DHT22 0
+#endif
+
 #include <Wire.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
@@ -15,14 +32,22 @@
 #include <SDL_Arduino_INA3221.h>
 #include <LiquidCrystal_I2C.h>
 #include <ELECHOUSE_CC1101_SRC_DRV.h>
+#if TAMB_CON_DHT22
+#include <DHT.h>
+#endif
 
 // --- CONFIGURAZIONE PIN ---
 const byte ONE_WIRE_BUS = 3;
 const byte PWM_MOSFET_1 = 5;
 const byte PWM_MOSFET_2 = 6;
+#if TAMB_CON_DHT22
+const byte PIN_DHT = 7;        // porta Grove D7
+#endif
 
 // --- PARAMETRI DI CONTROLLO ---
-const float SETPOINT = 40.0;   // gradi C, confrontato con T3 (canale 1) e T4 (canale 2)
+// Il setpoint vale per T3 (canale 1) e T4 (canale 2). Fuori da questi limiti non viene usato.
+const float SETPOINT_MIN = -20.0;
+const float SETPOINT_MAX = 60.0;
 const float KP = 20.0;
 const float KI = 0.5;
 const float KD = 10.0;
@@ -49,6 +74,9 @@ LiquidCrystal_I2C lcd(0x3F, 20, 4);
 BH1750 lightMeter;
 Adafruit_MLX90614 mlx;
 SDL_Arduino_INA3221 ina3221;
+#if TAMB_CON_DHT22
+DHT dht(PIN_DHT, DHT22);
+#endif
 
 const DeviceAddress INDIRIZZI_DS[4] = {
   { 0x28, 0x28, 0x7F, 0xA3, 0x1C, 0x20, 0x01, 0x44 },  // T1
@@ -57,8 +85,11 @@ const DeviceAddress INDIRIZZI_DS[4] = {
   { 0x28, 0x7F, 0x79, 0x9E, 0x1C, 0x20, 0x01, 0xA6 }   // T4
 };
 
+DeviceAddress indirizzoTamb;   // quinto DS18B20, trovato all'accensione
+bool tambPresente = false;
+
 // --- MEDIE ---
-enum { T1, T2, T3, T4, LUX, MLX, P1, P2, NUM_CANALI };
+enum { T1, T2, T3, T4, LUX, MLX, P1, P2, TAMB, NUM_CANALI };
 
 const float TEMP_ERRORE = -127.0;
 const float LUX_ERRORE = -1.0;
@@ -79,6 +110,8 @@ CanalePID pid2 = { PWM_MOSFET_2, 0, NAN };
 
 // --- STATO ---
 bool pidActive = false;
+bool setpointAuto = true;      // true = segue la temperatura ambiente
+float setpoint = NAN;          // NAN = non disponibile: riscaldatori spenti
 bool radioMode = true;     // si parte in modalita' radio
 bool radioPresente = false;
 bool luxPronto = false;
@@ -87,6 +120,7 @@ unsigned long ultimoCampione = 0;
 
 // Trasmissioni radio in attesa del momento giusto
 const __FlashStringHelper* notificaRadio = nullptr;
+bool controlloInAttesa = false;
 bool telemetriaInAttesa = false;
 unsigned long radioUltimaAttivita = 0;
 unsigned long radioAttesa = 0;
@@ -111,8 +145,11 @@ void setup() {
   ina3221.begin();
 
   sensors.begin();
+  cercaSensoreAmbiente();
   sensors.setWaitForConversion(false);
   sensors.requestTemperatures();   // pronta al primo campione, fra 1 s
+
+  for (byte i = 0; i < NUM_CANALI; i++) media[i] = (i == LUX) ? LUX_ERRORE : TEMP_ERRORE;
 
   inizializzaRadio();
 
@@ -134,8 +171,13 @@ void loop() {
     if (++campioni >= CAMPIONI_PER_MEDIA) {
       calcolaMedie();
       aggiornaLCD();
-      if (radioMode) telemetriaInAttesa = true;
-      else inviaTelemetria();
+      if (radioMode) {
+        controlloInAttesa = true;
+        telemetriaInAttesa = true;
+      } else {
+        inviaControllo();
+        inviaTelemetria();
+      }
     }
   }
 }
@@ -150,11 +192,51 @@ void accumula(byte canale, float valore) {
 }
 
 // Restituisce NAN se il sensore e' scollegato o si e' appena riavviato (85.00 esatti)
-float leggiDS(byte i) {
-  float t = sensors.getTempC(INDIRIZZI_DS[i]);
+float leggiDS(const uint8_t* indirizzo, byte canale) {
+  float t = sensors.getTempC(indirizzo);
   if (t <= -55.0 || t > 125.0 || t == 85.0) return NAN;
-  accumula(T1 + i, t);
+  accumula(canale, t);
   return t;
+}
+
+// Il sensore ambiente e' l'unico DS18B20 sul bus che non compare in INDIRIZZI_DS.
+// Se manca uno dei quattro noti il dubbio resta (sonda sostituita?): meglio nessuno.
+void cercaSensoreAmbiente() {
+#if TAMB_CON_DHT22
+  dht.begin();
+  tambPresente = true;
+#else
+  byte noti = 0;
+  byte ignoti = 0;
+  DeviceAddress trovato;
+  for (byte i = 0; i < sensors.getDeviceCount(); i++) {
+    if (!sensors.getAddress(trovato, i)) continue;
+    bool noto = false;
+    for (byte j = 0; j < 4; j++) {
+      if (memcmp(trovato, INDIRIZZI_DS[j], 8) == 0) noto = true;
+    }
+    if (noto) {
+      noti++;
+    } else {
+      ignoti++;
+      memcpy(indirizzoTamb, trovato, 8);
+    }
+  }
+  tambPresente = (noti == 4 && ignoti == 1);
+#endif
+  if (tambPresente) Serial.println(F("INFO: Sensore ambiente OK"));
+  else Serial.println(F("INFO: Sensore ambiente non trovato, usare SET"));
+}
+
+float leggiAmbiente() {
+  if (!tambPresente) return NAN;
+#if TAMB_CON_DHT22
+  float t = dht.readTemperature();   // il DHT22 si aggiorna ogni 2 s, la libreria lo sa
+  if (!isnan(t)) accumula(TAMB, t);
+  return t;
+#else
+  return leggiDS(indirizzoTamb, TAMB);
+#endif
 }
 
 void leggiPotenza(byte canale, byte canaleINA) {
@@ -163,11 +245,17 @@ void leggiPotenza(byte canale, byte canaleINA) {
 
 void campiona() {
   // Legge la conversione avviata al giro precedente, poi avvia la successiva
-  leggiDS(0);
-  leggiDS(1);
-  float t3 = leggiDS(2);
-  float t4 = leggiDS(3);
+  leggiDS(INDIRIZZI_DS[0], T1);
+  leggiDS(INDIRIZZI_DS[1], T2);
+  float t3 = leggiDS(INDIRIZZI_DS[2], T3);
+  float t4 = leggiDS(INDIRIZZI_DS[3], T4);
+  float tAmb = leggiAmbiente();
   sensors.requestTemperatures();
+
+  if (setpointAuto) {
+    bool valido = !isnan(tAmb) && tAmb >= SETPOINT_MIN && tAmb <= SETPOINT_MAX;
+    setpoint = valido ? tAmb : NAN;
+  }
 
   // Il PID agisce subito, sulle temperature appena lette
   if (pidActive) {
@@ -203,20 +291,20 @@ void calcolaMedie() {
 // =====================================================================
 
 void eseguiPID(CanalePID& c, float temp) {
-  // SICUREZZA: senza una temperatura valida il riscaldatore resta spento
-  if (isnan(temp)) {
+  // SICUREZZA: senza una temperatura o un setpoint validi il riscaldatore resta spento
+  if (isnan(temp) || isnan(setpoint)) {
     analogWrite(c.pin, 0);
     c.ultimaTemp = NAN;
     return;
   }
 
-  float errore = SETPOINT - temp;
+  float errore = setpoint - temp;
   // Derivata sulla misura: evita il picco alla prima esecuzione
   float derivata = isnan(c.ultimaTemp) ? 0 : c.ultimaTemp - temp;
   c.ultimaTemp = temp;
 
   float pd = KP * errore + KD * derivata;
-  float nuovoIntegrale = constrain(c.integrale + errore, 0, 255);
+  float nuovoIntegrale = constrain(c.integrale + errore, 0, 255 / KI);
   float uscita = pd + KI * nuovoIntegrale;
 
   // Anti-windup: con l'uscita gia' al massimo l'integrale non cresce oltre
@@ -256,6 +344,23 @@ void elaboraComando(char* cmd, bool daRadio) {
     pidActive = false;
     spegniPID();
     notifica(F("INFO: PID Disattivato"), daRadio);
+  } else if (strcmp_P(cmd, PSTR("AUTO")) == 0) {
+    setpointAuto = true;
+    setpoint = NAN;   // aggiornato al prossimo campione, entro 1 s
+    if (tambPresente) notifica(F("INFO: Setpoint automatico (T ambiente)"), daRadio);
+    else notifica(F("INFO: Sensore ambiente non trovato, usare SET"), daRadio);
+  } else if (strncmp_P(cmd, PSTR("SET "), 4) == 0) {
+    char* fine;
+    float valore = strtod(cmd + 4, &fine);
+    if (fine == cmd + 4 || *fine != '\0' || !(valore >= SETPOINT_MIN && valore <= SETPOINT_MAX)) {
+      notifica(F("INFO: Setpoint non valido (da -20 a 60)"), daRadio);
+      return;
+    }
+    setpointAuto = false;
+    setpoint = valore;
+    notifica(F("INFO: Setpoint manuale"), daRadio);
+    if (radioMode) controlloInAttesa = true;
+    else inviaControllo();
   } else if (strcmp_P(cmd, PSTR("RADIO")) == 0) {
     if (!radioPresente) {
       notifica(F("INFO: CC1101 Connection Error"), daRadio);
@@ -361,7 +466,7 @@ void trasmettiRadio(char* testo) {
 
 // Invia quanto e' in coda appena l'ESP32 e' di nuovo in ascolto, senza bloccare il loop
 void gestisciTrasmissioni() {
-  if (!notificaRadio && !telemetriaInAttesa) return;
+  if (!notificaRadio && !controlloInAttesa && !telemetriaInAttesa) return;
   if (millis() - radioUltimaAttivita < radioAttesa) return;
 
   if (notificaRadio) {
@@ -369,10 +474,28 @@ void gestisciTrasmissioni() {
     strlcpy_P(buf, (PGM_P)notificaRadio, sizeof(buf));
     notificaRadio = nullptr;
     if (radioPresente) trasmettiRadio(buf);
+  } else if (controlloInAttesa) {
+    controlloInAttesa = false;
+    inviaControllo();
   } else {
     telemetriaInAttesa = false;
     inviaTelemetria();
   }
+}
+
+void inviaControllo() {
+  char buf[32];
+  char numero[16];
+  strcpy_P(buf, PSTR("CTRL,"));
+  dtostrf(media[TAMB], 1, 2, numero);
+  strlcat(buf, numero, sizeof(buf));
+  strlcat(buf, ",", sizeof(buf));
+  dtostrf(isnan(setpoint) ? TEMP_ERRORE : setpoint, 1, 2, numero);
+  strlcat(buf, numero, sizeof(buf));
+  strlcat(buf, setpointAuto ? ",A" : ",M", sizeof(buf));
+
+  if (radioMode) trasmettiRadio(buf);
+  else Serial.println(buf);
 }
 
 void inviaTelemetria() {
@@ -404,9 +527,13 @@ void stampaRigaLCD(byte riga, const char* testo) {
 }
 
 void stampaIntestazioneLCD() {
+  // In fondo il setpoint: A = automatico, M = manuale
   char riga[21];
-  snprintf_P(riga, sizeof(riga), PSTR("PID:%s TX:%s"),
-             pidActive ? "ON" : "OFF", radioMode ? "RAD" : "USB");
+  char sp[8];
+  if (isnan(setpoint)) strcpy_P(sp, PSTR("--.-"));
+  else dtostrf(setpoint, 1, 1, sp);
+  snprintf_P(riga, sizeof(riga), PSTR("PID:%-3s TX:%s %c%s"),
+             pidActive ? "ON" : "OFF", radioMode ? "RAD" : "USB", setpointAuto ? 'A' : 'M', sp);
   stampaRigaLCD(0, riga);
 }
 
@@ -439,7 +566,8 @@ void aggiornaLCD() {
     stampaRigaLCD(1, riga);
     snprintf_P(riga, sizeof(riga), PSTR("TEMP MLX: %s C"), testoTemp(MLX, a));
     stampaRigaLCD(2, riga);
-    stampaRigaLCD(3, "");
+    snprintf_P(riga, sizeof(riga), PSTR("TEMP ARIA: %s C"), testoTemp(TAMB, a));
+    stampaRigaLCD(3, riga);
   }
   schermata2 = !schermata2;
 }

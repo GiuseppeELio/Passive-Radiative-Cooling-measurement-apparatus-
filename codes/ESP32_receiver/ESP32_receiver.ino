@@ -1,7 +1,7 @@
 /*
   FRESCO Gateway (ESP32): ponte fra la webapp (USB, 115200 baud) e FRESCO-Core (radio CC1101)
 
-  USB -> radio: comandi ON, OFF, RADIO
+  USB -> radio: comandi ON, OFF, AUTO, SET, RADIO
   Radio -> USB: righe di telemetria e messaggi "INFO: ..."
 */
 #include <ELECHOUSE_CC1101_SRC_DRV.h>
