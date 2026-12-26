@@ -54,6 +54,7 @@ The setpoint of the heated twins can be set in two ways:
 | 1 | 20x4 LCD (2004A) with I2C backpack | Address `0x3F` in the firmware |
 | 4 | DS18B20 temperature sensor on a small board | Each board carries its own 4.7 kOhm pull-up resistor |
 | 1 | Ambient temperature sensor | A fifth DS18B20, or a DHT22 |
+| 1 | Radiation shield (Stevenson screen) | Professional type, such as the Davis 7714 |
 | 1 | BH1750 light sensor | Address `0x23` |
 | 1 | MLX90614 infrared thermometer | Address `0x5A` |
 | 2 | Heating resistor, 100 Ohm, 10 W, aluminium case | CGS THS10 100R |
@@ -163,7 +164,11 @@ TODO: draw the full schematic and confirm the IN+ / IN- side of each INA3221 cha
 6. Fix heater 1 to the sample with T3 and heater 2 to the sample with T4. If the two are swapped, each loop
    reads the wrong sample and neither temperature is under control.
 7. Mount the two samples of each pair in the same way: same insulation, same view of the sky.
-8. Add the ambient sensor. Place it in the shade, in moving air, away from the samples and the box.
+8. Add the ambient sensor inside a **professional radiation shield** (Stevenson screen), in moving air, away from
+   the samples and the box. The shield matters: in our
+   [outdoor tests](https://doi.org/10.1021/acsaom.4c00099), a low-cost shield read up to 5 °C too high in the sun
+   and about 1.5 °C too high in the shade. An error of this size can make a material that does not cool in
+   daytime look as if it does.
    - **Fifth DS18B20 (default):** wire it in parallel with the others on port **D3**. The firmware finds it at
      power-up; you do not need its address. Use one without a pull-up resistor, or remove the resistor from
      its board: five 4.7 kOhm resistors in parallel draw more current than a DS18B20 is specified to sink.
@@ -196,10 +201,10 @@ TODO: photos of the samples, the sensors and the heaters.
    | --- | --- |
    | VCC | **3.3 V** |
    | GND | GND |
-   | CSN | D10, through a divider |
-   | SI (MOSI) | D11, through a divider |
+   | CSN | D10 |
+   | SI (MOSI) | D11 |
    | SO (MISO) | D12 |
-   | SCK | D13, through a divider |
+   | SCK | D13 |
 
    GDO0 and GDO2 stay unconnected.
 4. Plug in the CC1101 and screw on the antenna.
@@ -207,21 +212,6 @@ TODO: photos of the samples, the sensors and the heaters.
 6. Plug the red/black pair from step 4 onto **Vin** (red) and **GND** (black).
 
 ![Radio shield with the CC1101](images/06-radio-shield.jpg)
-
-**Signal levels.** Powering the module from 3.3 V is not enough: the Arduino Uno drives D10, D11 and D13 at 5 V,
-while the CC1101 inputs must stay below 3.6 V when it is powered from 3.3 V. The level shifter on the microSD
-Shield serves the SD slot, not the header you wired. Add a voltage divider to each of the three lines:
-
-```
-D10 / D11 / D13 ---[ 1 kOhm ]---+--- CSN / SI / SCK of the CC1101
-                                |
-                            [ 2 kOhm ]
-                                |
-                               GND
-```
-
-A 74HC4050 powered from 3.3 V does the same job. D12 (SO) goes straight to the Arduino, because there the
-CC1101 is the one that drives the line. The ESP32 works at 3.3 V, so the gateway needs none of this.
 
 **Check:** with the multimeter, make sure there is no short between 3.3 V and GND.
 

@@ -13,6 +13,7 @@ FRESCO-Core (Arduino) <--- 433.92 MHz radio (CC1101) ---> Gateway (ESP32) <--- U
 | Path | Content |
 | --- | --- |
 | `index.html` | Web dashboard: live values, charts, PID control, CSV export |
+| `index_weather.html` | Test version of the dashboard with a weather station as ambient reference |
 | `docs/ASSEMBLY.md` | Step-by-step assembly guide with photos (draft) |
 | `codes/Arduino_reader_and_transmitter/` | FRESCO-Core firmware: sensors, PID, LCD, radio/USB telemetry |
 | `codes/ESP32_receiver/` | Gateway firmware: bridge between USB and radio |
@@ -75,3 +76,20 @@ or the setpoint is not valid.
 
 `PCool = heater power / sample area`, in W/m2. The dashboard shows it only while the PID is on and the heated
 sample is within 0.5 °C of the setpoint, because only then does the heater power equal the heat lost by the sample.
+
+## Ambient reference and weather stations (test)
+
+The cooling power depends strongly on the ambient temperature used as setpoint. In
+[Lio et al., ACS Appl. Opt. Mater. (2024)](https://doi.org/10.1021/acsaom.4c00099), low-cost radiation shields
+read up to 5 °C too high in the sun, while a professional shield agreed with a nearby weather station.
+
+`index_weather.html` adds an independent reference. Enter a place to get the nearest airport stations (METAR, from
+the Iowa Environmental Mesonet) and the Open-Meteo model value. The page shows the difference from the local
+sensor, logs everything in the CSV and can use either source as setpoint.
+
+- Station values are rounded to 1 °C and usually updated every 30 to 60 minutes. The setpoint moves by at most
+  0.2 °C per minute.
+- Open-Meteo is a weather model, not a measurement. It is free for non-commercial use.
+- When the data are too old, the unit goes back to the local sensor.
+- Keep the page open: if it closes, the unit holds the last setpoint.
+- A station far away, or at a different altitude, is not a valid reference for your site.
