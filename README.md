@@ -1,5 +1,9 @@
 # FRESCO 2.0 - Passive Radiative Cooling measurement apparatus
 
+![Exploded view of FRESCO 2.0](docs/images/exploded-view.gif)
+
+<!-- VIDEO: on GitHub, delete this line and drop FRESCO_2.0_README.mp4 here -->
+
 Arduino-based station that compares two passive radiative cooling materials. For each one, a free sample shows
 how far it cools (T1, T2) and a heated twin, held at the setpoint by a PID loop, gives the net cooling power
 (T3, T4). Data go by radio to a computer, where a web dashboard plots and logs them.
