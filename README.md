@@ -2,7 +2,8 @@
 
 ![Exploded view of FRESCO 2.0](docs/images/exploded-view.gif)
 
-<!-- VIDEO: on GitHub, delete this line and drop FRESCO_2.0_README.mp4 here -->
+
+https://github.com/user-attachments/assets/743539ba-2ded-48ba-962b-ba3c7a328734
 
 Arduino-based station that compares two passive radiative cooling materials. For each one, a free sample shows
 how far it cools (T1, T2) and a heated twin, held at the setpoint by a PID loop, gives the net cooling power
