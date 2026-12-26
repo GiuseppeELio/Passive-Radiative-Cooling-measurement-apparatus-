@@ -1,9 +1,8 @@
-
 # FRESCO 2.0 - Passive Radiative Cooling measurement apparatus
 
 ![Exploded view of FRESCO 2.0](docs/images/exploded-view.gif)
 
-https://github.com/user-attachments/assets/743539ba-2ded-48ba-962b-ba3c7a328734
+<!-- VIDEO: on GitHub, delete this line and drop FRESCO_2.0_README.mp4 here -->
 
 Arduino-based station that compares two passive radiative cooling materials. For each one, a free sample shows
 how far it cools (T1, T2) and a heated twin, held at the setpoint by a PID loop, gives the net cooling power
@@ -12,6 +11,28 @@ how far it cools (T1, T2) and a heated twin, held at the setpoint by a PID loop,
 ```
 FRESCO-Core (Arduino) <--- 433.92 MHz radio (CC1101) ---> Gateway (ESP32) <--- USB ---> index.html
 ```
+
+## Why FRESCO 2.0
+
+FRESCO 2.0 brings passive radiative cooling measurements outside the research laboratory. It is modular and uses
+ready-made boards that plug together, so schools, makers, small companies and research groups can build the same
+instrument and get comparable results. It needs no custom circuit board and no advanced electronics knowledge.
+
+It follows the [FRESCO-board](https://github.com/GiuseppeELio/FRESCO-Board), the open-hardware research platform
+described in [Werlé et al., Cell Reports Physical Science (2025)](https://doi.org/10.1016/j.xcrp.2025.102688). The
+measuring principle is the same; the construction is simpler:
+
+| | FRESCO-board | FRESCO 2.0 |
+| --- | --- | --- |
+| Made for | Research laboratories | Everyone |
+| Electronics | Arduino MEGA with two custom circuit boards | Arduino Uno with ready-made modules |
+| Samples | Up to 4 free + 4 heated | 2 free + 2 heated |
+| Temperature sensors | Analog NTC, to be characterized | Digital DS18B20 |
+| Data link | Wi-Fi, web app, InfluxDB and Grafana | 433 MHz radio and a page in the browser |
+| Data storage | SD card and database | CSV export; the page must stay open |
+| Enclosure | 3D printed | Standard plastic box |
+
+Choose the FRESCO-board if you need more samples or unattended logging for many days.
 
 ## Repository layout
 
