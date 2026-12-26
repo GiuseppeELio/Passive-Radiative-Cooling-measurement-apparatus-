@@ -1,0 +1,62 @@
+#include <ELECHOUSE_CC1101_SRC_DRV.h>
+
+byte buffer[64] = {0};
+
+void setup() {
+    Serial.begin(115200);
+    
+    // Configurazione SPI ESP32
+    ELECHOUSE_cc1101.setSpiPin(18, 19, 23, 5);
+    
+    if (ELECHOUSE_cc1101.getCC1101()) {
+        Serial.println(F("INFO: ESP32-Gateway CC1101 Connection OK"));
+    } else {
+        Serial.println(F("INFO: ESP32-Gateway CC1101 Connection Error"));
+    }
+
+    ELECHOUSE_cc1101.Init();             
+    ELECHOUSE_cc1101.setCCMode(1);       
+    ELECHOUSE_cc1101.setModulation(0);   
+    ELECHOUSE_cc1101.setMHZ(433.92);     
+    ELECHOUSE_cc1101.setSyncMode(2);     
+    ELECHOUSE_cc1101.setCrc(1);          
+    
+    ELECHOUSE_cc1101.SetRx(); 
+    Serial.println(F("INFO: Gateway pronto in modalita' Transricezione."));
+}
+
+void loop() {
+    // 1. ASCOLTO SERIALE DA WEB APP (Invia comandi a FRESCO)
+    if (Serial.available() > 0) {
+        String comando = Serial.readStringUntil('\n');
+        comando.trim();
+        
+        if (comando.length() > 0) {
+            int len = comando.length();
+            byte txBuffer[64];
+            if (len > 62) len = 62;
+            comando.getBytes(txBuffer, len + 1);
+            
+            // Forza il reset dello stato radio e invia il comando pulito
+            ELECHOUSE_cc1101.SetRx();
+            delay(15); 
+            
+            ELECHOUSE_cc1101.SendData(txBuffer, len, 100);
+            delay(50); // Lasciamo il tempo fisico al pacchetto radio di propagarsi
+            
+            ELECHOUSE_cc1101.SetRx(); // Torna subito a fare da antenna ricevente
+        }
+    }
+
+    // 2. ASCOLTO RADIO (Riceve telemetria da FRESCO)
+    if (ELECHOUSE_cc1101.CheckRxFifo(20)) {
+        if (ELECHOUSE_cc1101.CheckCRC()) {
+            int len = ELECHOUSE_cc1101.ReceiveData(buffer);
+            if (len > 0) {
+                buffer[len] = '\0';
+                Serial.println((char *)buffer); // Sputa sulla Web App
+            }
+        }
+        ELECHOUSE_cc1101.SetRx(); 
+    }
+}
