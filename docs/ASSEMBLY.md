@@ -91,6 +91,10 @@ Soldering iron, small screwdrivers, wire stripper, drill, cutter or rotary tool,
 
 ## Wiring at a glance
 
+The numbers show the step where each part is connected. Every step has its own diagram.
+
+![Overview of all the connections](images/wiring-overview.svg)
+
 | Signal | Arduino pin | Where it connects |
 | --- | --- | --- |
 | DS18B20 data | D3 | Grove port **D3** |
@@ -137,13 +141,16 @@ The Grove D5 port carries both D5 and D6, so a single cable drives both MOSFET m
 The two MOSFET modules and the INA3221 board sit next to the Arduino, on the free side of the box.
 
 1. Fix the three boards to the bottom so that no metal parts touch.
-2. Run +12 V through the INA3221 so that it measures each heater separately:
+2. Wire the 12 V line as in the diagram. The INA3221 sits on the **positive** side of each heater (high side):
 
-   ```
-   +12 V --> INA3221 CH1 --> MOSFET module 1 input (+)     module 1 output --> heater 1
-   +12 V --> INA3221 CH2 --> MOSFET module 2 input (+)     module 2 output --> heater 2
-   GND   --> input (-) of both modules
-   ```
+   - +12 V from **Vin** goes to **IN+** of channel 1 and channel 2. A small terminal block makes it easy to split.
+   - **IN-** of channel 1 goes to **VIN+** of MOSFET module 1, and IN- of channel 2 to VIN+ of module 2.
+   - **VIN-** of both modules goes to the common ground.
+   - Each heater goes between **OUT+** and **OUT-** of its module. OUT- is switched by the module: never connect it
+     to ground.
+   - Channel 3 of the INA3221 is free.
+
+   ![Power wiring diagram](images/power-schematic.svg)
 
 3. Measure each heating resistor with the multimeter and check that it reads about
    100 Ohm. A much lower value can overload the supply: see [Power budget](#power-budget).
@@ -155,17 +162,23 @@ The two MOSFET modules and the INA3221 board sit next to the Arduino, on the fre
 
 ![MOSFET modules, INA3221 and wiring](images/04-power-wiring.jpg)
 
-TODO: draw the full schematic and confirm the IN+ / IN- side of each INA3221 channel.
-
 **Check:** with the multimeter, make sure there is no short between +12 V and GND.
 
 ## Step 5 - Connect the sensors and heaters
 
 1. Pass the cables through the hole in the side of the box.
 2. Wire the four DS18B20 in parallel to Grove port **D3**. The 4.7 kOhm pull-up resistor is
-   already on each sensor board, so you do not need to add one.
-3. Connect the board with the BH1750 and the MLX90614 to a Grove **I2C** port.
-4. Connect heater 1 to the output of MOSFET module 1 and heater 2 to the output of module 2.
+   already on each sensor board, so you do not need to add one. The order of the pins changes from board to board:
+   follow the names printed on yours.
+
+   ![DS18B20 wiring](images/wiring-temperature-sensors.svg)
+
+3. Connect the BH1750 and the MLX90614 to a Grove **I2C** port.
+
+   ![Light sensor and infrared thermometer wiring](images/wiring-light-ir.svg)
+
+4. Connect heater 1 to the output of MOSFET module 1 and heater 2 to the output of module 2, as in the
+   [power wiring diagram](images/power-schematic.svg).
 5. Leave the sensors loose for now. Give each one its role in [Step 11](#step-11---give-each-sensor-its-role), then
    come back here to mount them.
 6. Attach the sensors to the back of the samples:
@@ -188,10 +201,12 @@ TODO: draw the full schematic and confirm the IN+ / IN- side of each INA3221 cha
    daytime look as if it does.
    The firmware recognizes the sensor by itself at power-up. Connect only one of these:
    - **DHT22:** Grove port **D7**.
-   - **SHT31:** a Grove **I2C** port. It is more accurate than the DHT22.
+   - **SHT31:** a Grove **I2C** port, wired like the BH1750. It is more accurate than the DHT22.
    - **Fifth DS18B20:** in parallel with the others on port **D3**, with the role Ambient in Step 11. Use one
      without a pull-up resistor: five 4.7 kOhm resistors in parallel draw more current than a DS18B20 is
      specified to sink.
+
+   ![DHT22 wiring](images/wiring-dht22.svg)
 
 TODO: photos of the samples, the sensors and the heaters.
 
@@ -200,6 +215,8 @@ TODO: photos of the samples, the sensors and the heaters.
 ### Sample holder
 
 This holder follows the one used in [Werlé et al. (2025)](https://doi.org/10.1016/j.xcrp.2025.102688):
+
+![Cross-section of the sample holder](images/sample-holder.svg)
 
 1. Take an EPS block about 20 cm high. It insulates the samples from the ground.
 2. Cover its sides with aluminium tape and its top with a white, highly reflective film.
@@ -218,6 +235,9 @@ The heater gives about 1.4 W at most. For a cooling power of 170 W/m2 this is en
 2. Fix it with hot glue around the edges. Keep the glue off the display and off the contrast trimmer (the
    small blue component).
 3. Connect the backpack (GND, VCC, SDA, SCL) to a Grove cable and secure the joint.
+
+   ![LCD wiring](images/wiring-lcd.svg)
+
 4. Plug the cable into a free Grove **I2C** port. Do this **before** step 7: the radio shield covers the ports.
 
 ![LCD fixed inside the lid](images/05-lcd-in-lid.jpg)
@@ -241,6 +261,9 @@ The heater gives about 1.4 W at most. For a cooling power of 170 W/m2 this is en
    | SCK | D13 |
 
    GDO0 and GDO2 stay unconnected.
+
+   ![Radio shield wiring](images/wiring-radio.svg)
+
 4. Plug in the CC1101 and screw on the antenna.
 5. Press the shield onto the Grove Base Shield.
 6. Plug the red/black pair from step 4 onto **Vin** (red) and **GND** (black).
@@ -280,6 +303,8 @@ give the sensors their roles.
    | SCK | GPIO 18 |
    | SO (MISO) | GPIO 19 |
    | SI (MOSI) | GPIO 23 |
+
+   ![Gateway wiring](images/wiring-gateway.svg)
 
 2. Screw on the antenna.
 3. Upload `codes/ESP32_receiver/ESP32_receiver.ino`.
@@ -323,7 +348,7 @@ The sensors and the heaters must already be on the samples.
    not swapped.
 2. Type a setpoint about 5 °C above room temperature and press **Set**.
 3. Press **PID ON** and stay next to the unit. The power of both channels must rise, and T3 and T4 must climb
-   to the setpoint.
+   to the setpoint. If a power value is negative, swap IN+ and IN- of that channel.
 4. Press **PID OFF** and check that the power returns to about zero.
 5. Press **Auto** to go back to the ambient setpoint, and enter the area of each sample in the dashboard to get
    the cooling power in W/m2.
