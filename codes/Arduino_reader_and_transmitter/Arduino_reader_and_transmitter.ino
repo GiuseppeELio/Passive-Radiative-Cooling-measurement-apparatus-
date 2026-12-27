@@ -22,13 +22,16 @@
 
   The sensor roles are assigned from the dashboard and stored in the EEPROM:
   there is no need to write the sensor addresses in this sketch.
-*/
 
-// Ambient sensor. 0 = DS18B20 with the role TA (pin 3)
-//                 1 = DHT22 (pin 7, needs the "DHT sensor library" by Adafruit)
-#ifndef AMBIENT_IS_DHT22
-#define AMBIENT_IS_DHT22 0
-#endif
+  The firmware adapts to the parts that it finds at power-up and works without the others:
+    LCD 20x4         any address of its I2C board (0x27, 0x3F...)
+    BH1750           0x23 or 0x5C
+    MLX90614         0x5A
+    INA3221          0x40 to 0x43
+    CC1101 radio     without it, the data go out on USB
+    Ambient sensor   SHT31 (I2C), else DHT22 (pin 7), else DS18B20 with the role TA (pin 3)
+  Values of missing parts are sent as faulty sensors.
+*/
 
 #include <Wire.h>
 #include <EEPROM.h>
@@ -39,17 +42,13 @@
 #include <SDL_Arduino_INA3221.h>
 #include <LiquidCrystal_I2C.h>
 #include <ELECHOUSE_CC1101_SRC_DRV.h>
-#if AMBIENT_IS_DHT22
-#include <DHT.h>
-#endif
+#include <DHT.h>   // "DHT sensor library" by Adafruit
 
 // --- PINS ---
 const byte ONE_WIRE_BUS = 3;
 const byte PWM_MOSFET_1 = 5;
 const byte PWM_MOSFET_2 = 6;
-#if AMBIENT_IS_DHT22
 const byte DHT_PIN = 7;        // Grove port D7
-#endif
 
 // --- CONTROL PARAMETERS ---
 // The setpoint applies to T3 (channel 1) and T4 (channel 2). Outside these limits it is not used.
@@ -79,13 +78,20 @@ const byte RADIO_MAX_PAYLOAD = 61;   // 64-byte FIFO = length + payload + 2 stat
 // --- SENSORS AND LCD ---
 OneWire oneWire(ONE_WIRE_BUS);
 DallasTemperature sensors(&oneWire);
-LiquidCrystal_I2C lcd(0x3F, 20, 4);
+LiquidCrystal_I2C lcd(0x27, 20, 4);   // the address is corrected at power-up
 BH1750 lightMeter;
 Adafruit_MLX90614 mlx;
 SDL_Arduino_INA3221 ina3221;
-#if AMBIENT_IS_DHT22
 DHT dht(DHT_PIN, DHT22);
-#endif
+
+// --- AMBIENT SENSOR ---
+// Once an SHT31 or a DHT22 is found it stays in use until the next restart: if it fails,
+// the automatic setpoint stops instead of moving silently to another sensor.
+enum { AMBIENT_DS18B20, AMBIENT_SHT31, AMBIENT_DHT22 };
+const byte AMBIENT_SEARCH_SAMPLES = 6;   // a DHT22 needs about 2 s after power-up
+byte ambientType = AMBIENT_DS18B20;
+byte ambientSearch = AMBIENT_SEARCH_SAMPLES;
+byte sht31Address = 0;
 
 // --- CHANNELS ---
 // The first five are DS18B20 roles, in the same order as ROLE_NAMES and roleAddress
@@ -131,6 +137,10 @@ float setpoint = NAN;         // NAN = not available: heaters off
 bool radioMode = true;        // starts in radio mode
 bool radioPresent = false;
 bool luxReady = false;
+byte luxAddress = 0;          // 0 = BH1750 not found
+bool mlxPresent = false;
+bool powerPresent = false;
+bool lcdPresent = false;
 bool secondScreen = false;
 unsigned long lastSample = 0;
 
@@ -162,21 +172,16 @@ void setup() {
   // Without a timeout, noise on the I2C bus could freeze the program with the MOSFETs on
   Wire.setWireTimeout(25000, true);
 
-  lcd.init();
-  lcd.backlight();
-  lcd.print(F("FRESCO-Core Ready"));
-
-  luxReady = lightMeter.begin();
-  mlx.begin();
-  ina3221.begin();
+  findModules();
+  if (lcdPresent) {
+    lcd.init();
+    lcd.backlight();
+    lcd.print(F("FRESCO-Core Ready"));
+  }
 
   loadRoles();
   sensors.begin();
-#if AMBIENT_IS_DHT22
   dht.begin();
-#endif
-  if (ambientPresent()) Serial.println(F("INFO: Ambient sensor OK"));
-  else Serial.println(F("INFO: Ambient sensor not found, use a manual setpoint"));
   sensors.setWaitForConversion(false);
   sensors.requestTemperatures();   // ready at the first sample, in 1 s
 
@@ -185,7 +190,7 @@ void setup() {
   initRadio();
 
   delay(1000);
-  lcd.clear();
+  if (lcdPresent) lcd.clear();
   printHeaderLCD();
   lastSample = millis();
 }
@@ -207,6 +212,61 @@ void loop() {
       telemetryPending = true;
     }
   }
+}
+
+// =====================================================================
+// MODULES
+// =====================================================================
+
+bool i2cPresent(byte address) {
+  Wire.beginTransmission(address);
+  return Wire.endTransmission() == 0;
+}
+
+// Returns the first address that answers, or 0
+byte findI2C(byte first, byte last) {
+  for (byte address = first; address <= last; address++) {
+    if (i2cPresent(address)) return address;
+  }
+  return 0;
+}
+
+void reportModule(const __FlashStringHelper* name, bool present) {
+  Serial.print(F("INFO: "));
+  Serial.print(name);
+  if (present) Serial.println(F(" OK"));
+  else Serial.println(F(" not found"));
+}
+
+void findModules() {
+  // LCD: the I2C boards use 0x20-0x27 or 0x38-0x3F. 0x23 is left out: it is the BH1750
+  byte address = findI2C(0x24, 0x27);
+  if (address == 0) address = findI2C(0x38, 0x3F);
+  if (address == 0) address = findI2C(0x20, 0x22);
+  lcdPresent = address != 0;
+  if (lcdPresent) lcd = LiquidCrystal_I2C(address, 20, 4);
+  reportModule(F("LCD"), lcdPresent);
+
+  if (i2cPresent(0x23)) luxAddress = 0x23;
+  else if (i2cPresent(0x5C)) luxAddress = 0x5C;
+  startLightMeter();
+  reportModule(F("BH1750 light sensor"), luxAddress != 0);
+
+  mlxPresent = i2cPresent(0x5A);
+  if (mlxPresent) mlx.begin();
+  reportModule(F("MLX90614 IR thermometer"), mlxPresent);
+
+  address = findI2C(0x40, 0x43);
+  powerPresent = address != 0;
+  if (powerPresent) {
+    ina3221 = SDL_Arduino_INA3221(address);
+    ina3221.begin();
+  }
+  reportModule(F("INA3221 power monitor"), powerPresent);
+}
+
+void startLightMeter() {
+  if (luxAddress != 0) luxReady = lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, luxAddress);
 }
 
 // =====================================================================
@@ -232,22 +292,71 @@ float readRole(byte role) {
   return t;
 }
 
-bool ambientPresent() {
-#if AMBIENT_IS_DHT22
+// --- Ambient sensor ---
+
+void startSHT31() {
+  Wire.beginTransmission(sht31Address);
+  Wire.write(0x24);   // single measurement, high repeatability: ready in 15 ms
+  Wire.write((byte)0x00);
+  Wire.endTransmission();
+}
+
+// Reads the measurement started at the previous sample. NAN if missing or damaged
+float readSHT31() {
+  byte data[3];
+  byte n = Wire.requestFrom(sht31Address, (byte)3);
+  for (byte i = 0; i < n && i < 3; i++) data[i] = Wire.read();
+  startSHT31();
+  if (n < 3) return NAN;
+
+  byte crc = 0xFF;
+  for (byte i = 0; i < 2; i++) {
+    crc ^= data[i];
+    for (byte b = 0; b < 8; b++) crc = (crc & 0x80) ? (crc << 1) ^ 0x31 : crc << 1;
+  }
+  if (crc != data[2]) return NAN;
+  return -45.0 + 175.0 * (((unsigned int)data[0] << 8) | data[1]) / 65535.0;
+}
+
+bool findSHT31() {
+  sht31Address = findI2C(0x44, 0x45);
+  if (sht31Address == 0) return false;
+  startSHT31();
   return true;
-#else
+}
+
+// Called at the first samples after power-up
+void searchAmbientSensor() {
+  ambientSearch--;
+  if (findSHT31()) {
+    ambientType = AMBIENT_SHT31;
+    notify(F("INFO: Ambient sensor: SHT31"), false);
+  } else if (!isnan(dht.readTemperature())) {
+    ambientType = AMBIENT_DHT22;
+    notify(F("INFO: Ambient sensor: DHT22"), false);
+  } else if (ambientSearch == 0) {
+    if (ambientPresent()) notify(F("INFO: Ambient sensor: DS18B20"), false);
+    else notify(F("INFO: Ambient sensor not found, use a manual setpoint"), false);
+  }
+  if (ambientType != AMBIENT_DS18B20) ambientSearch = 0;
+}
+
+bool ambientPresent() {
+  if (ambientType != AMBIENT_DS18B20) return true;
   return roleAddress[TAMB][0] != 0 && sensors.isConnected(roleAddress[TAMB]);
-#endif
 }
 
 float readAmbient() {
-#if AMBIENT_IS_DHT22
-  float t = dht.readTemperature();   // the DHT22 updates every 2 s, the library takes care of it
+  if (ambientSearch > 0) {
+    searchAmbientSensor();
+    if (ambientType == AMBIENT_SHT31) return NAN;   // first measurement at the next sample
+  }
+  if (ambientType == AMBIENT_DS18B20) return readRole(TAMB);
+
+  // The DHT22 updates every 2 s, the library takes care of it
+  float t = (ambientType == AMBIENT_SHT31) ? readSHT31() : dht.readTemperature();
   if (!isnan(t)) accumulate(TAMB, t);
   return t;
-#else
-  return readRole(TAMB);
-#endif
 }
 
 void readPower(byte channel, byte inaChannel) {
@@ -274,17 +383,21 @@ void takeSample() {
     runPID(pid2, t4);
   }
 
-  if (!luxReady) luxReady = lightMeter.begin();
+  if (!luxReady) startLightMeter();
   if (luxReady) {
     float lux = lightMeter.readLightLevel();
     if (lux >= 0) accumulate(LUX, lux);
   }
 
-  float tMlx = mlx.readObjectTempC();
-  if (!isnan(tMlx)) accumulate(MLX, tMlx);
+  if (mlxPresent) {
+    float tMlx = mlx.readObjectTempC();
+    if (!isnan(tMlx)) accumulate(MLX, tMlx);
+  }
 
-  readPower(P1, 1);
-  readPower(P2, 2);
+  if (powerPresent) {
+    readPower(P1, 1);
+    readPower(P2, 2);
+  }
 }
 
 void clearSamples() {
@@ -666,6 +779,7 @@ void sendTelemetry() {
 
 // Prints a line and clears any characters left over
 void printLineLCD(byte line, const char* text) {
+  if (!lcdPresent) return;
   lcd.setCursor(0, line);
   byte n = lcd.print(text);
   while (n++ < 20) lcd.print(' ');
@@ -676,19 +790,20 @@ void printHeaderLCD() {
   char line[21];
   char sp[8];
   if (isnan(setpoint)) strcpy_P(sp, PSTR("--.-"));
-  else dtostrf(setpoint, 1, 1, sp);
+  else dtostrf(setpoint, 1, setpoint <= -9.95 ? 0 : 1, sp);   // no room for "-10.5"
   snprintf_P(line, sizeof(line), PSTR("PID:%-3s TX:%s %c%s"),
              pidActive ? "ON" : "OFF", radioMode ? "RAD" : "USB", autoSetpoint ? 'A' : 'M', sp);
   printLineLCD(0, line);
 }
 
-// Temperature with one decimal, or "--.-" if the sensor does not answer
-char* tempText(byte channel, char* out) {
+// Temperature or power with one decimal, or "--.-" if the sensor does not answer
+char* valueText(byte channel, char* out) {
   if (average[channel] == TEMP_ERROR) return strcpy_P(out, PSTR("--.-"));
   return dtostrf(average[channel], 4, 1, out);
 }
 
 void updateLCD() {
+  if (!lcdPresent) return;
   char line[21];
   char a[16];
   char b[16];
@@ -697,21 +812,20 @@ void updateLCD() {
 
   if (!secondScreen) {
     // SCREEN 1 - TEMPERATURES AND HEATER POWER
-    snprintf_P(line, sizeof(line), PSTR("T1:%sC T2:%sC"), tempText(T1, a), tempText(T2, b));
+    snprintf_P(line, sizeof(line), PSTR("T1:%sC T2:%sC"), valueText(T1, a), valueText(T2, b));
     printLineLCD(1, line);
-    snprintf_P(line, sizeof(line), PSTR("T3:%sC T4:%sC"), tempText(T3, a), tempText(T4, b));
+    snprintf_P(line, sizeof(line), PSTR("T3:%sC T4:%sC"), valueText(T3, a), valueText(T4, b));
     printLineLCD(2, line);
-    dtostrf(average[P1], 5, 1, a);
-    dtostrf(average[P2], 5, 1, b);
-    snprintf_P(line, sizeof(line), PSTR("P1:%sW P2:%sW"), a, b);
+    snprintf_P(line, sizeof(line), PSTR("P1: %sW P2: %sW"), valueText(P1, a), valueText(P2, b));
     printLineLCD(3, line);
   } else {
     // SCREEN 2 - LIGHT, SKY AND AMBIENT (lux can exceed 32767: a long is needed)
-    snprintf_P(line, sizeof(line), PSTR("LIGHT: %ld lx"), (long)average[LUX]);
+    if (average[LUX] == LUX_ERROR) strcpy_P(line, PSTR("LIGHT: -- lx"));
+    else snprintf_P(line, sizeof(line), PSTR("LIGHT: %ld lx"), (long)average[LUX]);
     printLineLCD(1, line);
-    snprintf_P(line, sizeof(line), PSTR("SKY (IR): %s C"), tempText(MLX, a));
+    snprintf_P(line, sizeof(line), PSTR("SKY (IR): %s C"), valueText(MLX, a));
     printLineLCD(2, line);
-    snprintf_P(line, sizeof(line), PSTR("AMBIENT:  %s C"), tempText(TAMB, a));
+    snprintf_P(line, sizeof(line), PSTR("AMBIENT:  %s C"), valueText(TAMB, a));
     printLineLCD(3, line);
   }
   secondScreen = !secondScreen;

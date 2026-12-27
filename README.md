@@ -31,6 +31,7 @@ measuring principle is the same; the construction is simpler:
 | Data link | Wi-Fi, web app, InfluxDB and Grafana | 433 MHz radio and a page in the browser |
 | Data storage | SD card and database | CSV export; the page must stay open |
 | Enclosure | 3D printed | Standard plastic box |
+| Cost of the parts | About 220 EUR | About 150 EUR |
 
 Choose the FRESCO-board if you need more samples or unattended logging for many days.
 
@@ -41,7 +42,7 @@ Choose the FRESCO-board if you need more samples or unattended logging for many 
 | `index.html` | Web dashboard: live values, charts, PID control, CSV export |
 | `index_weather.html` | Test version of the dashboard with a weather station as ambient reference |
 | `docs/ASSEMBLY.md` | Step-by-step assembly guide with photos (draft) |
-| `docs/BOM.xlsx` | Bill of materials (draft: some prices still to be added) |
+| `docs/BOM.xlsx` | Bill of materials with prices and links |
 | `codes/Arduino_reader_and_transmitter/` | FRESCO-Core firmware: sensors, PID, LCD, radio/USB telemetry |
 | `codes/ESP32_receiver/` | Gateway firmware: bridge between USB and radio |
 | `codes/arduino_sensor_reader/` | Basic USB-only reader for bench tests (no radio, fixed 40 °C setpoint) |
@@ -51,9 +52,9 @@ Choose the FRESCO-board if you need more samples or unattended logging for many 
 - Arduino Uno/Nano and an ESP32 board
 - 2 x CC1101 433 MHz radio modules
 - 4 x DS18B20 temperature sensors (OneWire, pin 3)
-- 1 x ambient temperature sensor: a fifth DS18B20 on the same bus, or a DHT22 (pin 7)
+- 1 x ambient temperature sensor, recognized by the firmware: DHT22 (pin 7), SHT31 (I2C) or a fifth DS18B20
 - BH1750 light sensor, MLX90614 IR thermometer, INA3221 3-channel power monitor (I2C)
-- 20x4 I2C LCD (address 0x3F)
+- 20x4 I2C LCD (any address)
 - 2 x MOSFET modules (PWM pins 5 and 6) and 2 x 100 Ohm, 10 W heating resistors
 - 12 V 1 A power supply
 
@@ -62,10 +63,14 @@ Choose the FRESCO-board if you need more samples or unattended logging for many 
 | FRESCO-Core (Arduino) | 13 | 12 | 11 | 10 |
 | Gateway (ESP32) | 18 | 19 | 23 | 5 |
 
+The firmware looks for the display, the sensors, the power monitor and the radio at power-up and **adapts to what it
+finds**: you can start with a few parts and add the others later. To measure the cooling power you need at least T3,
+one heater channel, the power monitor and a setpoint.
+
 ## Arduino libraries
 
 OneWire, DallasTemperature, BH1750, Adafruit MLX90614, SDL_Arduino_INA3221, LiquidCrystal_I2C,
-SmartRC-CC1101-Driver-Lib (`ELECHOUSE_CC1101_SRC_DRV.h`). With a DHT22, also Adafruit's DHT sensor library.
+SmartRC-CC1101-Driver-Lib (`ELECHOUSE_CC1101_SRC_DRV.h`). DHT sensor library by Adafruit (needed also without a DHT22).
 
 ## Getting started
 

@@ -1285,7 +1285,7 @@
                 const used = [...foundSensors.values()].map((s) => s.role);
                 const missing = Object.keys(ROLES).filter((r) => !used.includes(r));
                 sensorNote.innerText = missing.length
-                    ? "Still without a sensor: " + missing.map((r) => r === "TA" ? "Ambient (not needed with a DHT22)" : r).join(", ") + "."
+                    ? "Still without a sensor: " + missing.map((r) => r === "TA" ? "Ambient (not needed with an SHT31 or DHT22)" : r).join(", ") + "."
                     : "All the roles have a sensor.";
             }
         }

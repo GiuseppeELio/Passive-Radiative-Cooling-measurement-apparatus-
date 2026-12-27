@@ -40,40 +40,50 @@ The setpoint of the heated twins can be set in two ways:
 
 ## Parts
 
-The complete list, with columns for prices and links, is in [BOM.xlsx](BOM.xlsx).
+Prices are for the quantity shown, without shipping (December 2026). The same list, ready to edit,
+is in [BOM.xlsx](BOM.xlsx).
 
 ### FRESCO-Core
 
-| Qty | Part | Notes |
-| --- | --- | --- |
-| 1 | Arduino Uno | |
-| 1 | Grove Base Shield | Plugs onto the Arduino |
-| 1 | SparkFun microSD Shield | Carries the radio; the firmware does not use the SD slot |
-| 1 | CC1101 module, 433 MHz, SMA connector | Marked "433M V2.0" |
-| 1 | 433 MHz antenna, SMA | Make sure it is not a 2.4 GHz antenna: they look alike |
-| 2 | Dual-MOSFET switch module | One per heater channel. TODO: exact model |
-| 1 | INA3221 3-channel monitor board | R100 shunt resistors |
-| 1 | 20x4 LCD (2004A) with I2C backpack | Address `0x3F` in the firmware |
-| 4 | DS18B20 temperature sensor on a small board | Each board carries its own 4.7 kOhm pull-up resistor |
-| 1 | Ambient temperature sensor | A fifth DS18B20, or a DHT22 |
-| 1 | Radiation shield (Stevenson screen) | Professional type, such as the Davis 7714 |
-| 1 | BH1750 light sensor | Address `0x23` |
-| 1 | MLX90614 infrared thermometer | Address `0x5A` |
-| 2 | Heating resistor, 100 Ohm, 10 W, aluminium case | CGS THS10 100R |
-| 1 | Plastic box with lid, IP55 | TODO: size and model |
-| 1 | 12 V 1 A supply, barrel plug | See [Power budget](#power-budget) |
-| 4 | PRC samples: two of material 1, two of material 2 | Same size within each pair, for example 6 x 6 cm and no larger than 8 x 8 cm |
-| 1 | Expanded polystyrene (EPS) block, about 20 cm high | Sample holder |
-| | Aluminium tape, white reflective film, Kapton tape, thermally conductive double-sided tape | To mount the samples |
-| | Grove cables, wire, screws, heat-shrink tubing, hot glue | |
+| Qty | Part | Price (EUR) | Link | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | Arduino Uno | 28.00 | [Amazon.it](https://www.amazon.it/dp/B008GRTSV6) |  |
+| 1 | Grove Base Shield | 17.00 | [Amazon.it](https://www.amazon.it/dp/B01EK9449O) | Plugs onto the Arduino |
+| 1 | Prototyping / SD logger shield | 7.00 | [Amazon.it](https://www.amazon.it/dp/B07F6XTXZ6) | Carries the radio. The photos show a SparkFun microSD Shield. Leave the SD slot empty: the firmware does not use it |
+| 2 | CC1101 radio module with antenna, 433 MHz | 13.00 | [Amazon.it](https://www.amazon.it/dp/B0FPQ9Q5FM) | One is for the gateway. Make sure that the antenna is not for 2.4 GHz: they look alike |
+| 1 | 20x4 LCD with I2C backpack | 13.00 | [Amazon.it](https://www.amazon.it/dp/B0B76VGXYH) | The firmware finds the I2C address by itself |
+| 1 | Pack of 10 Grove cables | 11.00 | [Amazon.it](https://www.amazon.it/dp/B0D4PFPSMY) | Six are used |
+| 1 | Pack of 5 DS18B20 temperature sensors on a small board | 4.00 | [AliExpress](https://it.aliexpress.com/item/32242626689.html) | Four are used. Each board carries its own 4.7 kOhm pull-up resistor |
+| 1 | MLX90614 infrared thermometer | 6.50 | [AliExpress](https://it.aliexpress.com/item/1005009291217290.html) | Address `0x5A` |
+| 1 | BH1750 light sensor | 3.00 | [Amazon.it](https://www.amazon.it/dp/B0CHM7R8YM) | Address `0x23` |
+| 1 | Plastic box with lid, IP55 | 10.00 |  | TODO: size and model |
+| 1 | DHT22, for the ambient temperature | 1.60 | [AliExpress](https://it.aliexpress.com/item/1005012742789341.html) | Or an SHT31, more accurate: 3.00 EUR, [AliExpress](https://it.aliexpress.com/item/1005006187432319.html) |
+| 1 | Pack of 5 dual-MOSFET switch modules | 4.30 | [AliExpress](https://it.aliexpress.com/item/1005009812054697.html) | Two are used, one per heater channel |
+| 1 | INA3221 3-channel monitor board | 2.80 | [AliExpress](https://it.aliexpress.com/item/1005011547623327.html) | R100 shunt resistors |
+| 2 | Heating resistor, 100 Ohm, 10 W, aluminium case | 4.60 | [AliExpress](https://it.aliexpress.com/item/1005001267742631.html) | CGS THS10 100R |
+| 1 | 12 V 1 A supply, barrel plug | 3.70 | [AliExpress](https://it.aliexpress.com/item/1005010072316039.html) | See [Power budget](#power-budget) |
+|  | USB data cables for Arduino and ESP32, pin headers, wire, screws, heat-shrink tubing, hot glue | 6.00 |  | Estimate |
 
 ### Gateway
 
+| Qty | Part | Price (EUR) | Link | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | ESP32 development board | 10.00 | [Amazon.it](https://www.amazon.it/dp/B0D86JDPD6) | ESP32-WROOM-32D |
+| 1 | Plastic box | 8.00 |  |  |
+
+**Total: 153.50 EUR**, without shipping.
+
+### Outdoor setup
+
+These parts are not included in the total.
+
 | Qty | Part | Notes |
 | --- | --- | --- |
-| 1 | ESP32 development board | ESP32-WROOM-32D |
-| 1 | CC1101 module, 433 MHz, with antenna | Same type as above |
-| 1 | USB data cable | |
+| 1 | Radiation shield (Stevenson screen) | Professional type, such as the Davis 7714 |
+| 4 | PRC samples: two of material 1, two of material 2 | Same size within each pair, for example 6 x 6 cm and no larger than 8 x 8 cm |
+| 4 | Thin aluminium plate, same size as the samples | One per sample |
+| 1 | Expanded polystyrene (EPS) block, about 20 cm high, and a 0.5 cm EPS sheet | Sample holder |
+| | Aluminium tape, white reflective film, Kapton tape, thermal paste, thermally conductive double-sided tape | To mount the samples |
 
 ### Tools
 
@@ -83,11 +93,11 @@ Soldering iron, small screwdrivers, wire stripper, drill, cutter or rotary tool,
 
 | Signal | Arduino pin | Where it connects |
 | --- | --- | --- |
-| DS18B20 data (all sensors) | D3 | Grove port **D3** |
-| DHT22 data (only if used for ambient) | D7 | Grove port **D7** |
+| DS18B20 data | D3 | Grove port **D3** |
+| DHT22 data (ambient) | D7 | Grove port **D7** |
 | Heater 1 PWM | D5 | Grove port **D5**, yellow wire |
 | Heater 2 PWM | D6 | Grove port **D5**, white wire |
-| LCD, INA3221, BH1750, MLX90614 | SDA / SCL | Grove **I2C** ports |
+| LCD, INA3221, BH1750, MLX90614, SHT31 (if used) | SDA / SCL | Grove **I2C** ports |
 | CC1101 CS / MOSI / MISO / SCK | D10 / D11 / D12 / D13 | microSD Shield |
 
 The Grove D5 port carries both D5 and D6, so a single cable drives both MOSFET modules.
@@ -176,9 +186,12 @@ TODO: draw the full schematic and confirm the IN+ / IN- side of each INA3221 cha
    [outdoor tests](https://doi.org/10.1021/acsaom.4c00099), a low-cost shield read up to 5 °C too high in the sun
    and about 1.5 °C too high in the shade. An error of this size can make a material that does not cool in
    daytime look as if it does.
-   - **Fifth DS18B20 (default):** wire it in parallel with the others on port **D3**. Use one without a pull-up resistor, or remove the resistor from
-     its board: five 4.7 kOhm resistors in parallel draw more current than a DS18B20 is specified to sink.
-   - **DHT22:** connect it to port **D7** and set `AMBIENT_IS_DHT22` to `1` at the top of the sketch.
+   The firmware recognizes the sensor by itself at power-up. Connect only one of these:
+   - **DHT22:** Grove port **D7**.
+   - **SHT31:** a Grove **I2C** port. It is more accurate than the DHT22.
+   - **Fifth DS18B20:** in parallel with the others on port **D3**, with the role Ambient in Step 11. Use one
+     without a pull-up resistor: five 4.7 kOhm resistors in parallel draw more current than a DS18B20 is
+     specified to sink.
 
 TODO: photos of the samples, the sensors and the heaters.
 
@@ -248,7 +261,11 @@ Keep the 12 V supply disconnected.
    then upload. You do not need to change the sketch.
 3. Open the Serial Monitor at **115200 baud**.
 
-**Check:** the monitor prints `INFO: CC1101 connection OK`. The LCD shows `--.-` for the temperatures until you
+The firmware adapts to the parts that it finds at power-up: it works without the missing ones and shows their
+values as `--`. The monitor lists them, for example `INFO: LCD OK` or `INFO: INA3221 power monitor not found`. If you
+add a part later, restart the unit.
+
+**Check:** every part you connected is listed as `OK`, and so is `CC1101 connection`. The LCD shows `--.-` for the temperatures until you
 give the sensors their roles.
 
 ## Step 9 - Build the gateway
@@ -288,16 +305,15 @@ All DS18B20 sensors look the same to the Arduino, so you tell it which is which 
 
 1. In the dashboard press **Sensor setup**. The PID switches off and the list shows all the sensors found.
 2. Before you start, wait until all of them show about the same temperature. Differences of a few tenths of a degree
-   are normal. Note the one that reads lowest: use it for the ambient temperature, so that you do not overestimate
-   the cooling.
+   are normal. If one is far from the others, replace it.
 3. Hold one sensor between your fingers. After a few seconds its row turns yellow.
-4. In that row choose the role: T1, T2, T3, T4 or Ambient. Put a label with the same name on the cable.
+4. In that row choose the role: T1, T2, T3 or T4 (Ambient only for a fifth DS18B20). Put a label with the same name on the cable.
 5. Repeat for the other sensors, then press **Close setup**.
 6. Mount the sensors on the samples, as described in [Step 5](#step-5---connect-the-sensors-and-heaters).
 
 The unit stores the roles and keeps them after a restart. If you replace a sensor, repeat this step for the new one.
 
-**Check:** the note under the list says that all the roles have a sensor.
+**Check:** T1, T2, T3 and T4 all have a sensor. With a DHT22 or an SHT31 the role Ambient stays empty.
 
 ## Step 12 - Test the heaters
 
@@ -346,11 +362,11 @@ modules straight from the supply.
 
 | Problem | What to check |
 | --- | --- |
-| LCD lit but empty | Turn the contrast trimmer. If nothing changes, try address `0x27` in the sketch |
+| LCD lit but empty | Turn the contrast trimmer. If nothing changes, check that the Serial Monitor prints `INFO: LCD OK` at power-up |
 | `CC1101 connection error` | 3.3 V supply, the four SPI wires, the pin order of the module |
 | Dashboard connects but shows no data | Antennas on both sides, `TX:RAD` on the LCD, unit powered |
 | A temperature shows `--` | Its role in **Sensor setup**, its wiring |
-| `Ambient sensor not found` | Give a sensor the role **Ambient** in **Sensor setup**; until then use **Set** |
+| `Ambient sensor not found` | Wiring of the DHT22 (port D7) or SHT31 (I2C port), then restart the unit; until then use **Set** |
 | A sensor is missing in **Sensor setup** | Its wiring on port D3; then close and open the setup again |
 | Cooling power shows `--` | The note under the value gives the reason: PID off, sample not at the setpoint, area missing |
 | All temperatures show `--` | Data line on D3, common ground, VCC |
