@@ -138,3 +138,11 @@ sensor, logs everything in the CSV and can use either source as setpoint.
 
 Ideas and improvements are welcome. The most useful one now is a **radio connection that needs no soldering** and is
 safe for the 5 V signals of the Arduino Uno, for example a ready-made 433 MHz module with a Grove connector.
+
+## License
+
+Copyright (C) 2026 Giuseppe Emanuele Lio
+
+The whole project (firmware, dashboards, wiring diagrams and documentation) is released under the
+[GNU General Public License v3.0](LICENSE). You are free to use, study, modify and share it. If you distribute a
+modified version, you must release it under the same license and make its source files available.
