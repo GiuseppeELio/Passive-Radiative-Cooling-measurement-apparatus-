@@ -307,8 +307,8 @@
             <div class="value"><span id="valPc1">--</span><span class="unit">W/m²</span></div>
             <div id="notePc1" class="note"></div>
             <div class="input-group">
-                <label for="area1Input" style="font-size: 11px; color:#94a3b8">Sample area (cm²):</label>
-                <input type="number" id="area1Input" min="0" step="0.1">
+                <label for="area1Input" style="font-size: 11px; color:#94a3b8">Sample area, width × height (cm²):</label>
+                <input type="number" id="area1Input" min="0" step="0.1" placeholder="36" title="Width x height in cm: a 6 x 6 cm sample is 36 cm²">
             </div>
         </div>
         <div class="card">
@@ -316,8 +316,8 @@
             <div class="value"><span id="valPc2">--</span><span class="unit">W/m²</span></div>
             <div id="notePc2" class="note"></div>
             <div class="input-group">
-                <label for="area2Input" style="font-size: 11px; color:#94a3b8">Sample area (cm²):</label>
-                <input type="number" id="area2Input" min="0" step="0.1">
+                <label for="area2Input" style="font-size: 11px; color:#94a3b8">Sample area, width × height (cm²):</label>
+                <input type="number" id="area2Input" min="0" step="0.1" placeholder="36" title="Width x height in cm: a 6 x 6 cm sample is 36 cm²">
             </div>
         </div>
     </div>
@@ -358,7 +358,14 @@
         // Last CTRL line received: ambient temperature, setpoint and mode
         let control = null;
         const CONTROL_TIMEOUT = 15000;     // ms: after this, the data are too old
-        const SETPOINT_TOLERANCE = 0.5; // degrees C: within this offset PCool is steady
+        // PCool is shown only when the heated sample is steady over the last minute
+        const SETPOINT_TOLERANCE = 0.5;   // degrees C, every reading
+        const MEAN_TOLERANCE = 0.2;       // degrees C, average offset: at regime the PID brings it to zero
+        const STEADY_SAMPLES = 6;         // telemetry lines, one every 10 s
+        const POWER_SPREAD = 0.15;        // largest change of the heater power, relative...
+        const MIN_POWER_SPREAD = 0.05;    // ...or in W
+        const HIGH_PCOOL = 300;           // W/m2: above this value the sample area is probably wrong
+        const steadyBuffer = [[], []];
 
 
         const btnConnect = document.getElementById('btnConnect');
@@ -477,12 +484,13 @@
                     { label: 'PCool 2 (W/m²)', data: [], borderColor: '#60a5fa', fill: false }
                 ]
             },
-            options: { responsive: true, scales: { y: { grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }, x: { ticks: { color: '#94a3b8' } } }, plugins: { title: { display: true, text: 'Net Cooling Power, at setpoint only (W/m²)', color: '#f8fafc' }, legend: { labels: { color: '#f8fafc' } } } }
+            options: { responsive: true, scales: { y: { grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }, x: { ticks: { color: '#94a3b8' } } }, plugins: { title: { display: true, text: 'Net Cooling Power, at steady state only (W/m²)', color: '#f8fafc' }, legend: { labels: { color: '#f8fafc' } } } }
         });
 
         // --- SERIAL CONNECTION AND READING ---
         btnConnect.addEventListener('click', async () => {
             if (port) {
+                btnConnect.disabled = true;   // the last commands may need a few seconds
                 if (!sensorPanel.hidden) {
                     sensorPanel.hidden = true;
                     clearInterval(sensorTimer);
@@ -494,6 +502,7 @@
                 try { if (port) await port.close(); } catch(e){}
                 if (port) setDisconnectedState();
                 port = null;
+                btnConnect.disabled = false;
                 return;
             }
             if (!('serial' in navigator)) {
@@ -549,17 +558,92 @@
             }
         }
 
-        async function sendCommand(cmd) {
-            if (!port || !port.writable) return;
+        // A radio packet can get lost: each command is sent again until the unit confirms it
+        const ACK_TIMEOUT = 2500;   // ms
+        const MAX_TRIES = 4;
+        const COMMANDS = [          // [command, group, accepted answers]
+            [/^ON$/, 'pid', /^INFO: PID on/],
+            [/^OFF$/, 'pid', /^INFO: PID off/],
+            [/^AUTO$/, 'setpoint', /^INFO: (Automatic setpoint|Ambient sensor not found)/],
+            [/^SET /, 'setpoint', /^INFO: (Manual setpoint|Setpoint not valid)/],
+            [/^SCAN$/, 'scan', /^INFO: Sensor setup started/],
+            [/^SCAN OFF$/, 'scan', /^INFO: Sensor setup closed/]
+            // RADIO and MAP are not here: RADIO is a toggle, MAP is checked by the sensor setup
+        ];
+        let commandQueue = [];
+        let lastWrite = Promise.resolve();
+        let activeCommand = null;   // { cmd, group, answer, tries, timer, done }
+
+        // The promise ends when the command is confirmed, replaced or given up
+        function sendCommand(cmd) {
+            return new Promise((done) => {
+                if (!port) return done(false);
+                const known = COMMANDS.find((c) => c[0].test(cmd));
+                const item = { cmd, group: known && known[1], answer: known && known[2], tries: 0, timer: null, done };
+                // A newer command replaces the older one of the same kind; the sensor setup and PID ON exclude each other
+                const replaced = (c) => (item.group && c.group === item.group) ||
+                    (cmd === "SCAN" && c.cmd === "ON") || (cmd === "ON" && c.group === 'scan');
+                commandQueue = commandQueue.filter((c) => !replaced(c) || c.done(false));
+                if (cmd === "OFF") commandQueue.unshift(item);   // switching off comes first
+                else commandQueue.push(item);
+                if (activeCommand && replaced(activeCommand)) return endCommand(false);
+                if (activeCommand && cmd === "OFF") {   // the command in progress continues after OFF
+                    clearTimeout(activeCommand.timer);
+                    commandQueue.splice(1, 0, activeCommand);
+                    activeCommand = null;
+                }
+                nextCommand();
+            });
+        }
+
+        function nextCommand() {
+            if (activeCommand || !commandQueue.length) return;
+            activeCommand = commandQueue.shift();
+            transmitCommand();
+        }
+
+        function endCommand(ok) {
+            if (!activeCommand) return;
+            const item = activeCommand;
+            clearTimeout(item.timer);
+            activeCommand = null;
+            item.done(ok);
+            nextCommand();
+        }
+
+        async function transmitCommand() {
+            const item = activeCommand;
+            item.tries++;
             try {
-                const encoder = new TextEncoder();
-                const writer = port.writable.getWriter();
-                await writer.write(encoder.encode(cmd + "\n"));
-                writer.releaseLock();
-                logToConsole("Sent RF command: " + cmd, "log-out");
+                // One write at a time: the port accepts a single writer
+                const previous = lastWrite;
+                lastWrite = (async () => {
+                    try { await previous; } catch(e){}
+                    const writer = port.writable.getWriter();
+                    try { await writer.write(new TextEncoder().encode(item.cmd + "\n")); }
+                    finally { writer.releaseLock(); }
+                })();
+                await lastWrite;
+                logToConsole("Sent RF command: " + item.cmd + (item.tries > 1 ? " (attempt " + item.tries + ")" : ""), "log-out");
             } catch (error) {
                 logToConsole("Send error: " + error.message, "log-err");
+                if (item === activeCommand) endCommand(false);
+                return;
             }
+            if (item !== activeCommand) return;
+            if (!item.answer) return endCommand(true);
+            item.timer = setTimeout(() => {
+                if (item.tries < MAX_TRIES) return transmitCommand();
+                logToConsole("NOT CONFIRMED: " + item.cmd + ". The unit does not answer: check that it is on and in range." +
+                    (item.cmd === "OFF" ? " The heaters may still be ON: unplug the 12 V supply if you need them off." : ""), "log-err");
+                endCommand(false);
+            }, ACK_TIMEOUT);
+        }
+
+        function clearCommands() {
+            commandQueue.forEach((c) => c.done(false));
+            commandQueue = [];
+            endCommand(false);
         }
 
         btnPidOn.addEventListener('click', () => { closeSensorSetup(false); sendCommand("ON"); });
@@ -593,6 +677,7 @@
         function processLine(line) {
             if (line.startsWith("INFO:")) {
                 logToConsole(line, "log-out");
+                if (activeCommand && activeCommand.answer && activeCommand.answer.test(line)) endCommand(true);
                 if (line === "INFO: Output: RADIO") {
                     currentRadioState = true;
                     showStatus(null, true);
@@ -655,8 +740,8 @@
             const setpoint = control ? control.setpoint : null;
             const area1 = readArea(area1Input);
             const area2 = readArea(area2Input);
-            const pc1 = computePCool(isPidActive, raw_t3, setpoint, raw_p1, area1);
-            const pc2 = computePCool(isPidActive, raw_t4, setpoint, raw_p2, area2);
+            const pc1 = computePCool(0, isPidActive, raw_t3, setpoint, raw_p1, area1);
+            const pc2 = computePCool(1, isPidActive, raw_t4, setpoint, raw_p2, area2);
 
             // 2. RAW DATA SAVED IN THE CSV LOG
             csvDataLog.push([dateStr, timeStr, isPidActive?1:0, raw_t1, raw_t3, raw_p1, raw_t2, raw_t4, raw_p2, raw_lux, raw_tmlx, raw_irradiance === null ? null : raw_irradiance.toFixed(2),
@@ -712,16 +797,30 @@
 
         // At a steady temperature the heater power equals the heat lost by the sample.
         // Away from the setpoint the sample stores or releases heat, and the value would be wrong.
-        function computePCool(pidOn, temp, setpoint, power, area) {
-            if (!pidOn) return { value: null, note: "PID off" };
-            if (setpoint === null) return { value: null, note: "No setpoint" };
-            if (temp === null || power === null) return { value: null, note: "Sensor fault" };
-            if (area === null) return { value: null, note: "Enter the sample area" };
+        function computePCool(channel, pidOn, temp, setpoint, power, area) {
+            const buffer = steadyBuffer[channel];
+            const wait = (note) => { buffer.length = 0; return { value: null, note }; };
+            if (!pidOn) return wait("PID off");
+            if (setpoint === null) return wait("No setpoint");
+            if (temp === null || power === null) return wait("Sensor fault");
             const offset = temp - setpoint;
-            if (Math.abs(offset) > SETPOINT_TOLERANCE) {
-                return { value: null, note: offset < 0 ? "Heating up to setpoint" : "Sample above setpoint" };
+            if (Math.abs(offset) > SETPOINT_TOLERANCE) return wait(offset < 0 ? "Heating up to setpoint" : "Sample above setpoint");
+
+            const now = Date.now();
+            if (buffer.length && now - buffer[buffer.length - 1].time > 30000) buffer.length = 0;   // data missing
+            buffer.push({ offset, power, time: now });
+            if (buffer.length > STEADY_SAMPLES) buffer.shift();
+            if (buffer.length < STEADY_SAMPLES) return { value: null, note: "Waiting for steady state" };
+
+            const mean = (key) => buffer.reduce((a, x) => a + x[key], 0) / buffer.length;
+            const powers = buffer.map((x) => x.power);
+            const spread = Math.max(...powers) - Math.min(...powers);
+            if (Math.abs(mean('offset')) > MEAN_TOLERANCE || spread > Math.max(MIN_POWER_SPREAD, POWER_SPREAD * Math.abs(mean('power')))) {
+                return { value: null, note: "Waiting for steady state" };
             }
-            return { value: power / (area * 1e-4), note: "At setpoint" };
+            if (area === null) return { value: null, note: "Enter the sample area" };
+            const value = power / (area * 1e-4);
+            return { value, note: value > HIGH_PCOOL ? "Very high: check the sample area" : "Steady at setpoint" };
         }
 
         function showControl() {
@@ -888,7 +987,7 @@
             if (now - Math.max(lastSensorLine, setupStart) > SENSOR_TIMEOUT) {
                 sensorNote.innerText = "No answer from the unit. Check that it is on, in range and running the latest firmware.";
                 setupStart = now;
-                sendCommand("SCAN");
+                if (!activeCommand) sendCommand("SCAN");
             }
         }
 
@@ -977,6 +1076,8 @@
             btnSensors.disabled = true;
             closeSensorSetup(false);
             btnSet.disabled = true;
+            clearCommands();
+            steadyBuffer.forEach((b) => { b.length = 0; });
             control = null;
             showControl();
             document.getElementById('txtPid').innerText = "---";

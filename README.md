@@ -107,15 +107,18 @@ SENS,NUMBER,TOTAL,ADDRESS,ROLE,TEMPERATURE
 
 Commands: `ON`, `OFF` (PID), `AUTO` (setpoint = ambient temperature), `SET 25.5` (manual setpoint, -20 to 60 °C),
 `RADIO` (toggle radio/USB output), `SCAN` and `SCAN OFF` (sensor setup, PID off), `MAP T1 <address>` or `MAP T1 NONE`
-(sensor role, only during the setup).
+(sensor role, only during the setup). The unit confirms
+each command; the dashboard sends it again, up to four times, if the confirmation does not arrive.
 
 At power-up the setpoint is in auto mode and the PID is off. A heater is switched off whenever its temperature
 or the setpoint is not valid.
 
 ## Cooling power
 
-`PCool = heater power / sample area`, in W/m2. The dashboard shows it only while the PID is on and the heated
-sample is within 0.5 °C of the setpoint, because only then does the heater power equal the heat lost by the sample.
+`PCool = heater power / sample area`, in W/m2. The dashboard shows it only at steady state, because only then does
+the heater power equal the heat lost by the sample: over the last minute the heated sample must stay within 0.5 °C of
+the setpoint (0.2 °C on average) and the heater power must be stable. The area is width x height: 36 cm2 for a 6 x 6 cm
+sample.
 
 ## Ambient reference and weather stations (test)
 
